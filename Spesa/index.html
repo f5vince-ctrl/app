@@ -347,7 +347,7 @@ function renderProdotti(){
   const P=products().filter(p=>!pSearch||p.name.includes(norm(pSearch))||p.cat.includes(norm(pSearch)));
   v.innerHTML='<h2>Prodotti</h2><input id="pS" placeholder="Cerca prodotto o categoria" value="'+esc(pSearch)+'" style="margin-bottom:10px">'+
     '<table class="stack"><thead><tr><th>Prodotto</th><th class="num">Spesa</th><th class="num">Acquisti</th><th class="num">Ultimo prezzo</th><th>Più conveniente</th></tr></thead><tbody>'+
-    P.map(p=>'<tr><td><a href="#" data-p="'+esc(p.key)+'">'+esc(cap(p.name))+'</a><div class="mut">'+esc(p.cat)+'</div></td><td class="num">'+eur(p.spend)+'</td><td class="num">'+p.n+'</td><td class="num">'+eur(up(p.last))+' '+unitLab(p.unit)+'</td><td>'+esc(p.best.store)+' · '+eur(p.best.last)+'</td></tr>').join('')+'</tbody></table>'+
+    P.map(p=>'<tr><td><a href="#" data-p="'+esc(p.key)+'">'+esc(cap(p.name))+'</a><div class="mut">'+esc(p.cat)+'</div></td><td class="num">'+eur(p.spend)+'</td><td class="num">'+p.n+'</td><td class="num">'+f2(up(p.last))+' '+unitLab(p.unit)+'</td><td>'+esc(p.best.store)+' · '+eur(p.best.last)+'</td></tr>').join('')+'</tbody></table>'+
     (P.length?'':'<p class="mut">Nessun prodotto trovato.</p>');
   const s=$('pS');s.oninput=()=>{pSearch=s.value;const pos=s.selectionStart;renderProdotti();const n=$('pS');n.focus();n.setSelectionRange(pos,pos)};
 }
@@ -386,24 +386,49 @@ function renderNegozi(){
 }
 function renderLista(){
   const v=$('v-lista');
-  if(!data.length){v.innerHTML='<h2>Lista spesa</h2>'+emptyBox;return}
   const P=products(),map=new Map(P.map(p=>[p.key,p]));
-  lista=lista.filter(i=>map.has(i.key));
-  const items=lista.map(i=>({...i,p:map.get(i.key)}));
+  const unitsOf=n=>P.filter(p=>p.name===n).map(p=>p.unit);
+  const all=lista.map(i=>{const[name,unit]=i.key.split('|');return{...i,name,unit:unit||'pz',p:map.get(i.key)}});
+  const items=all.filter(i=>i.p),unk=all.filter(i=>!i.p);
   const byStore=groupBy(items,i=>i.p.best.store);
   const total=items.reduce((a,i)=>a+i.qty*i.p.best.last,0);
   const stores=[...new Set(data.map(r=>r.store))];
-  const single=stores.map(s=>{let c=0,miss=0;items.forEach(i=>{const b=i.p.byStore.find(x=>x.store===s);if(b)c+=b.last*i.qty;else miss++});return{s,c,miss}}).filter(x=>x.miss<items.length).sort((a,b)=>a.miss-b.miss||a.c-b.c);
-  v.innerHTML='<h2>Lista spesa</h2><div class="row" style="margin-top:0"><input id="lAdd" list="prodList" placeholder="Aggiungi prodotto…" style="flex:1 1 220px"><button class="pri" id="lBtn">Aggiungi</button>'+(items.length?'<button id="lClr">Svuota</button>':'')+'</div>'+
-    (items.length?'<div class="hero" style="margin-top:14px"><div class="kpi main"><span>Costo stimato, ognuno dove costa meno</span><b>'+eur(total)+'</b><span>'+byStore.size+' negozi</span></div></div>'+
+  const single=items.length?stores.map(s=>{let c=0,miss=0;items.forEach(i=>{const b=i.p.byStore.find(x=>x.store===s);if(b)c+=b.last*i.qty;else miss++});return{s,c,miss}}).filter(x=>x.miss<items.length).sort((a,b)=>a.miss-b.miss||a.c-b.c):[];
+  const qIn=i=>'<input type="number" step="0.01" min="0.001" value="'+(+i.qty.toFixed(3))+'" data-q="'+esc(i.key)+'" style="width:90px;text-align:right"> '+esc(i.unit);
+  const rmB=i=>'<button data-rm="'+esc(i.key)+'" aria-label="Togli">Togli</button>';
+  v.innerHTML='<h2>Lista spesa</h2><div class="row" style="margin-top:0"><input id="lAdd" list="prodList" placeholder="Aggiungi prodotto…" style="flex:1 1 220px"><button class="pri" id="lBtn">Aggiungi</button><button id="lPasteT">Incolla una lista</button>'+(all.length?'<button id="lClr">Svuota</button>':'')+'</div>'+
+    '<div id="lPasteBox" hidden style="margin-top:12px"><p class="mut" style="margin:0 0 6px">Una riga per prodotto: <b>prodotto;categoria;quantita;unita</b> (la riga di intestazione viene ignorata). Funziona anche solo <b>prodotto;quantita;unita</b>.</p><textarea id="lPaste" rows="6" placeholder="yogurt di soia bio;latticini vegetali;5.6;kg"></textarea><div class="row"><button class="pri" id="lPasteGo">Aggiungi alla lista</button><label class="mut" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="lRepl" style="width:auto"> sostituisci la lista attuale</label></div><div id="lPasteMsg" class="mut"></div></div>'+
+    (all.length?(items.length?'<div class="hero" style="margin-top:14px"><div class="kpi main"><span>Costo stimato dei prodotti con prezzo, ognuno dove costa meno</span><b>'+eur(total)+'</b><span>'+items.length+' prodotti in '+byStore.size+' negozi'+(unk.length?' · '+unk.length+' senza prezzo':'')+'</span></div></div>':'')+
     [...byStore].map(([s,is])=>'<h3>'+esc(s)+'</h3><table class="stack"><thead><tr><th>Prodotto</th><th class="num">Quantità</th><th class="num">Prezzo</th><th class="num">Stima</th><th></th></tr></thead><tbody>'+
-      is.map(i=>'<tr><td>'+esc(cap(i.p.name))+'</td><td class="num"><input type="number" step="0.1" min="0.1" value="'+(+i.qty.toFixed(3))+'" data-q="'+esc(i.key)+'" style="width:90px;text-align:right"> '+esc(i.p.unit)+'</td><td class="num">'+eur(i.p.best.last)+' '+unitLab(i.p.unit)+'</td><td class="num">'+eur(i.qty*i.p.best.last)+'</td><td><button data-rm="'+esc(i.key)+'" aria-label="Togli">Togli</button></td></tr>').join('')+'</tbody></table>').join('')+
-    '<h3>Se fai tutta la spesa in un solo negozio</h3><table><tbody>'+single.map(x=>'<tr><td>'+esc(x.s)+'</td><td class="num">'+eur(x.c)+'</td><td class="mut">'+(x.miss?(x.miss===1?'1 prodotto mai comprato lì':x.miss+' prodotti mai comprati lì'):'tutti i prodotti')+'</td></tr>').join('')+'</tbody></table>'+
+      is.map(i=>'<tr><td>'+esc(cap(i.name))+'</td><td class="num">'+qIn(i)+'</td><td class="num">'+f2(i.p.best.last)+' '+unitLab(i.unit)+'</td><td class="num">'+eur(i.qty*i.p.best.last)+'</td><td>'+rmB(i)+'</td></tr>').join('')+'</tbody></table>').join('')+
+    (unk.length?'<h3>Prezzo non ancora registrato</h3><p class="mut" style="margin-top:0">Prodotti mai comprati con questo nome e questa unità: comprali dove preferisci; dal prossimo scontrino avranno un prezzo.</p><table class="stack"><thead><tr><th>Prodotto</th><th class="num">Quantità</th><th>Nota</th><th></th></tr></thead><tbody>'+
+      unk.map(i=>{const u=unitsOf(i.name);return'<tr><td>'+esc(cap(i.name))+'</td><td class="num">'+qIn(i)+'</td><td class="mut">'+(u.length?'registrato finora in '+esc(u.join(', '))+': unità diversa, prezzo non confrontabile':'')+'</td><td>'+rmB(i)+'</td></tr>'}).join('')+'</tbody></table>':'')+
+    (single.length?'<h3>Se fai tutta la spesa in un solo negozio</h3><table><tbody>'+single.map(x=>'<tr><td>'+esc(x.s)+'</td><td class="num">'+eur(x.c)+'</td><td class="mut">'+(x.miss?(x.miss===1?'1 prodotto mai comprato lì':x.miss+' prodotti mai comprati lì'):'tutti i prodotti con prezzo')+'</td></tr>').join('')+'</tbody></table>':'')+
     '<p class="mut">Le stime usano l\'ultimo prezzo visto in ogni negozio: i prezzi reali possono essere cambiati.</p>'
-    :'<p class="mut" style="margin-top:14px">Aggiungi i prodotti che ti servono: la lista li divide per negozio, scegliendo per ciascuno il prezzo più basso visto. La quantità proposta è quella che compri di solito.</p>');
-  const add=()=>{const n=norm($('lAdd').value);const p=P.find(x=>x.name===n)||P.find(x=>x.name.includes(n));if(!n||!p)return;if(!lista.some(i=>i.key===p.key))lista.push({key:p.key,qty:+p.typQty.toFixed(3)});save();remote('lista',{lista});renderLista();$('lAdd').focus()};
+    :'<p class="mut" style="margin-top:14px">Aggiungi i prodotti che ti servono, uno alla volta o incollando una lista: la pagina li divide per negozio, scegliendo per ciascuno il prezzo più basso visto.</p>');
+  const add=()=>{const n=norm($('lAdd').value);if(!n)return;const p=P.find(x=>x.name===n)||P.find(x=>x.name.includes(n));
+    const key=p?p.key:n+'|pz';if(!lista.some(i=>i.key===key))lista.push({key,qty:p?+p.typQty.toFixed(3):1});save();remote('lista',{lista});renderLista();$('lAdd').focus()};
   $('lBtn').onclick=add;$('lAdd').onkeydown=e=>{if(e.key==='Enter')add()};
-  if($('lClr'))$('lClr').onclick=()=>{lista=[];save();remote('lista',{lista});renderLista()};
+  $('lPasteT').onclick=()=>{$('lPasteBox').hidden=!$('lPasteBox').hidden;if(!$('lPasteBox').hidden)$('lPaste').focus()};
+  $('lPasteGo').onclick=()=>{
+    const ok=[],bad=[];
+    $('lPaste').value.replace(/```[a-z]*|```/g,'').split(/\r?\n/).map(l=>l.trim()).filter(Boolean).forEach(l=>{
+      const f=l.split(l.includes('\t')?'\t':';').map(x=>x.trim());
+      if(/^prodotto$/i.test(f[0]))return;
+      let name,qty,unit;
+      if(f.length>=4){name=f[0];qty=f[2];unit=f[3]}else if(f.length===3){name=f[0];qty=f[1];unit=f[2]}else{bad.push(l);return}
+      name=norm(name);unit=norm(unit);qty=Number(String(qty).replace(',','.'));
+      if(unit==='g'){unit='kg';qty/=1000}if(unit==='ml'){unit='l';qty/=1000}
+      if(!name||!(qty>0)||!['kg','l','pz'].includes(unit)){bad.push(l);return}
+      ok.push({key:name+'|'+unit,qty:+qty.toFixed(3)});
+    });
+    if(!ok.length){$('lPasteMsg').textContent='Nessuna riga valida.'+(bad.length?' Non riconosciute: '+bad.join(' · '):'');return}
+    if($('lRepl').checked)lista=[];
+    ok.forEach(o=>{const e=lista.find(i=>i.key===o.key);if(e)e.qty=o.qty;else lista.push(o)});
+    save();remote('lista',{lista});renderLista();
+    if(bad.length)alertBox('Aggiunti '+ok.length+' prodotti. Righe non riconosciute (controlla quantità e unità kg, l o pz): '+bad.join(' · '));
+  };
+  if($('lClr'))$('lClr').onclick=()=>confirmBox('Svuotare la lista della spesa?','Svuota',()=>{lista=[];save();remote('lista',{lista});renderLista()});
 }
 function renderDati(){
   const R=[...groupBy(data,r=>r.date+'|'+r.store)].sort((a,b)=>a[0]<b[0]?1:-1);
