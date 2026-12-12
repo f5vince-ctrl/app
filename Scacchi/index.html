@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b2a26">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Guadagni">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<title>Guadagni a scacchi</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: orgoglioso, da bacheca dei trofei, chiaro per un ragazzo
+   IDEA: la scacchiera come salvadanaio: ogni casa conquistata è un guadagno
+   PICTURE: il totale enorme in oro su fondo scuro, poi barre mese per mese
+   COLOUR and TYPE: legno scuro della scacchiera + case verdi e crema + oro del trofeo; Fraunces per le cifre, Outfit per il testo
+   LAYOUT: una colonna da telefono, larga al massimo 720px */
+:root{color-scheme:light dark;--bg:light-dark(#f7f5ee,#151412);--ink:light-dark(#22211d,#f2efe6);--mut:light-dark(#6b675c,#a8a294);--card:light-dark(#fff,#201f1b);--line:light-dark(#e3dfd2,#33312b);--wood:#2b2a26;--dk:#769656;--lt:#eeeed2;--gold:#e8b33c;--good:light-dark(#3f7a2a,#8fcf6a);--bad:light-dark(#b3361d,#ff8a70)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Outfit,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Fraunces,Georgia,serif;font-weight:600;line-height:1.1;margin:0}
+h2{font-size:24px;margin:4px 0 12px}h3{font-size:18px;margin:22px 0 8px}
+.wrap{max-width:720px;margin:0 auto;padding:0 16px 48px}
+button,select{font:inherit;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;cursor:pointer}
+input{font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 12px;width:100%}
+button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.pri{background:var(--dk);color:#fff;border-color:var(--dk);font-weight:600}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mut{color:var(--mut);font-size:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--wood);color:#fff;padding:max(14px,env(safe-area-inset-top)) 0 0;position:relative;overflow:hidden}
+header::after{content:"";position:absolute;inset:0;background:conic-gradient(var(--dk) 25%,transparent 0 50%,var(--dk) 0 75%,transparent 0) 0 0/56px 56px;opacity:.09;pointer-events:none}
+header .wrap{padding-bottom:0;position:relative;z-index:1}
+.brand{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.brand h1{font-size:22px}
+.brand span{font-size:13px;opacity:.75}
+.hero{padding:18px 0 22px}
+.hero .lab{font-size:15px;opacity:.85}
+.big{font-family:Fraunces,Georgia,serif;font-weight:800;font-size:clamp(54px,16vw,96px);line-height:1;color:var(--gold);font-variant-numeric:tabular-nums;margin:6px 0}
+.big.pop{animation:pop .6s ease}
+@keyframes pop{0%{transform:scale(.9);opacity:.3}100%{transform:scale(1);opacity:1}}
+.split{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.split div{background:#ffffff12;border-radius:12px;padding:10px 10px}
+.split b{display:block;font-family:Fraunces,Georgia,serif;font-size:clamp(18px,5vw,24px);font-variant-numeric:tabular-nums}
+.split span{font-size:13px;opacity:.8}
+nav{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+nav button{flex:none;background:transparent;border:0;color:#fff;opacity:.75;border-radius:10px 10px 0 0}
+nav button[aria-current=true]{background:var(--bg);color:var(--ink);opacity:1;font-weight:600}
+</style>
+<header><div class="wrap">
+  <div class="brand"><h1>I miei guadagni a scacchi</h1><span id="sync"></span></div>
+  <div class="hero">
+    <div class="lab">Hai guadagnato in totale</div>
+    <div class="big" id="tot">0 €</div>
+    <div class="split">
+      <div><b id="tTor">0 €</b><span>tornei</span></div>
+      <div><b id="tLez">0 €</b><span>lezioni</span></div>
+      <div><b id="tDue">0 €</b><span>da incassare</span></div>
+    </div>
+  </div>
+  <nav id="nav">
+    <button data-v="guadagni" aria-current="true">Guadagni</button>
+    <button data-v="aggiungi">Aggiungi</button>
+    <button data-v="elenco">Elenco</button>
+    <button data-v="collega">Collegamento</button>
+  </nav>
+</div></header>
+
+<style>
+.view{padding-top:18px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.card b{display:block;font-family:Fraunces,Georgia,serif;font-size:26px;font-variant-numeric:tabular-nums}
+.card span{font-size:14px;color:var(--mut)}
+.yr{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.yr button{min-height:38px;padding:0 12px}
+.yr button[aria-pressed=true]{background:var(--wood);color:#fff;border-color:var(--wood)}
+.bars{display:grid;gap:6px}
+.br{display:grid;grid-template-columns:4.5em minmax(0,1fr) 5.5em;gap:8px;align-items:center;font-size:14px}
+.br .t{height:16px;background:var(--line);border-radius:8px;overflow:hidden;display:flex}
+.br .t i{display:block;height:100%}
+.br .t i.a{background:var(--gold)}.br .t i.b{background:var(--dk)}
+.leg{display:flex;gap:16px;font-size:13px;color:var(--mut);margin-top:8px}
+.leg i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:5px}
+.empty{background:var(--card);border:1px dashed var(--line);border-radius:14px;padding:22px;text-align:center}
+.top li{margin:4px 0}
+</style>
+<main class="wrap">
+<section class="view" id="v-guadagni"></section>
+
+<style>
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:14px}
+.seg button[aria-pressed=true]{background:var(--wood);color:#fff;border-color:var(--wood);font-weight:600}
+form{display:grid;gap:12px}
+form label{display:block;font-size:14px;color:var(--mut);margin-bottom:4px}
+.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px}
+.chk{display:flex;align-items:center;gap:10px;font-size:16px;color:var(--ink)}
+.chk input{width:22px;height:22px}
+.msg{min-height:1.5em;font-size:15px}
+.ok{color:var(--good)}.err{color:var(--bad)}
+</style>
+<section class="view" id="v-aggiungi" hidden>
+  <h2>Aggiungi un guadagno</h2>
+  <div class="seg"><button type="button" id="tT" aria-pressed="true">Torneo</button><button type="button" id="tL" aria-pressed="false">Lezione</button></div>
+  <form id="f">
+    <div class="row2">
+      <div><label for="fDate">Data</label><input type="date" id="fDate" required></div>
+      <div><label for="fAmt" id="lAmt">Premio vinto (€)</label><input type="number" id="fAmt" step="0.01" min="0" inputmode="decimal" required></div>
+    </div>
+    <div><label for="fDesc" id="lDesc">Nome del torneo</label><input id="fDesc" list="descList" required></div>
+    <div><label for="fDet" id="lDet">Piazzamento (facoltativo)</label><input id="fDet" placeholder="es. 1° assoluto, 3° under 16"></div>
+    <label class="chk" id="paidRow" hidden><input type="checkbox" id="fPaid" checked> Già pagata</label>
+    <input type="hidden" id="fId">
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="pri" id="fGo">Salva</button><button type="button" id="fCancel" hidden>Annulla modifica</button></div>
+    <div class="msg" id="fMsg"></div>
+  </form>
+  <datalist id="descList"></datalist>
+</section>
+
+<style>
+.list{display:grid;gap:8px}
+.it{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:center}
+.it .ic{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:15px}
+.it .ic.T{background:var(--gold);color:#2b2a26}.it .ic.L{background:var(--dk);color:#fff}
+.it .d{font-size:13px;color:var(--mut)}
+.it .a{font-family:Fraunces,Georgia,serif;font-size:19px;font-variant-numeric:tabular-nums;text-align:right}
+.it .acts{grid-column:2/-1;display:flex;gap:6px;flex-wrap:wrap}
+.it .acts button{min-height:36px;padding:0 10px;font-size:14px}
+.due{color:var(--bad);font-size:13px;font-weight:600}
+.flt{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.flt button{min-height:38px;padding:0 12px}
+.flt button[aria-pressed=true]{background:var(--wood);color:#fff;border-color:var(--wood)}
+</style>
+<section class="view" id="v-elenco" hidden></section>
+
+<style>
+.step{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.step p{margin:0 0 10px}
+</style>
+<section class="view" id="v-collega" hidden>
+  <h2>Collegamento</h2>
+  <div class="step">
+    <div id="cOff">
+      <p class="mut">Per vedere gli stessi guadagni su tutti i telefoni e sul PC, incolla l'indirizzo dell'applicazione web (finisce con /exec) e la chiave dello script. Va fatto una volta su ogni dispositivo.</p>
+      <div style="display:grid;gap:10px"><div><label class="mut" for="cUrl">Indirizzo applicazione web</label><input id="cUrl" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec"></div>
+      <div><label class="mut" for="cKey">Chiave</label><input id="cKey" autocomplete="off"></div>
+      <div><button class="pri" id="cGo">Collega</button></div></div>
+    </div>
+    <div id="cOn" hidden><p class="ok">Collegato: i guadagni sono salvati nel Foglio Google.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="cReload">Ricarica dal foglio</button><button id="cOffB">Scollega questo dispositivo</button></div></div>
+    <p class="msg" id="cMsg"></p>
+  </div>
+  <p class="mut">Senza collegamento i dati restano solo su questo dispositivo.</p>
+</section>
+</main>
+
+<style>
+dialog{border:0;border-radius:16px;max-width:min(480px,94vw);padding:20px;background:var(--card);color:var(--ink)}
+dialog::backdrop{background:#0008}
+.drow{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+</style>
+<dialog id="dlg"><div id="dlgB"></div><div class="drow" id="dlgR"></div></dialog>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const KEY='scacchi-dati-v1',CKEY='scacchi-cloud-v1';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const eur=n=>n.toLocaleString('it-IT',{style:'currency',currency:'EUR',minimumFractionDigits:n%1?2:0,maximumFractionDigits:2});
+const pad=n=>String(n).padStart(2,'0');
+const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const parse=s=>{const[a,b,c]=s.split('-').map(Number);return new Date(a,b-1,c)};
+const fdate=s=>parse(s).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'});
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const sum=a=>a.reduce((x,r)=>x+r.amount,0);
+
+let data=[],cloud=null,sync='';
+try{data=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){data=[]}
+try{cloud=JSON.parse(localStorage.getItem(CKEY)||'null')}catch(e){cloud=null}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){}};
+
+/* dialoghi */
+function dlg(html,btns){$('dlgB').innerHTML=html;$('dlgR').innerHTML='';btns.forEach(([l,cls,fn])=>{const b=document.createElement('button');b.textContent=l;if(cls)b.className=cls;b.onclick=()=>{$('dlg').close();fn&&fn()};$('dlgR').appendChild(b)});if($('dlg').open)$('dlg').close();$('dlg').showModal()}
+const alertBox=m=>dlg('<p>'+esc(m)+'</p>',[['OK','pri']]);
+const confirmBox=(m,yes,fn)=>dlg('<p>'+esc(m)+'</p>',[[yes,'pri',fn],['Annulla','',null]]);
+
+/* sincronizzazione con Google Fogli */
+function drawSync(){$('sync').textContent=cloud?({busy:'salvataggio…',ok:'Google Fogli ✓',err:'NON SALVATO'}[sync]||''):'solo su questo dispositivo'}
+function setSync(s,m){sync=s;drawSync();if(s==='err')alertBox('Non riesco a parlare con il Foglio Google: '+(m||'errore di rete')+'. Controlla la connessione, poi in Collegamento premi "Ricarica dal foglio".')}
+async function api(a,p){const r=await fetch(cloud.url,{method:'POST',body:JSON.stringify(Object.assign({k:cloud.key,a},p||{}))});const j=await r.json();if(!j.ok)throw new Error(j.error||'errore');return j}
+let q=Promise.resolve();
+function remote(a,p){if(!cloud)return;setSync('busy');q=q.then(()=>api(a,p)).then(()=>setSync('ok')).catch(e=>setSync('err',e.message))}
+async function pull(){if(!cloud)return;setSync('busy');try{const j=await api('read');data=j.rows||[];save();renderAll();setSync('ok')}catch(e){setSync('err',e.message)}}
+
+/* vista Guadagni */
+let yearSel='tutti';
+function renderHeader(){
+  const T=data.filter(r=>r.type==='torneo'),L=data.filter(r=>r.type==='lezione');
+  const tot=sum(data);
+  const b=$('tot');const txt=eur(tot);if(b.textContent!==txt){b.textContent=txt;b.classList.remove('pop');void b.offsetWidth;b.classList.add('pop')}
+  $('tTor').textContent=eur(sum(T));$('tLez').textContent=eur(sum(L));$('tDue').textContent=eur(sum(L.filter(r=>!r.paid)));
+}
+function renderGuadagni(){
+  const v=$('v-guadagni');
+  if(!data.length){v.innerHTML='<div class="empty"><p>Non ci sono ancora guadagni registrati.</p><button class="pri" data-go="aggiungi">Aggiungi il primo</button></div>';return}
+  const years=[...new Set(data.map(r=>r.date.slice(0,4)))].sort().reverse();
+  if(yearSel!=='tutti'&&!years.includes(yearSel))yearSel='tutti';
+  const D=yearSel==='tutti'?data:data.filter(r=>r.date.startsWith(yearSel));
+  const T=D.filter(r=>r.type==='torneo'),L=D.filter(r=>r.type==='lezione');
+  // ultimi 12 mesi con dati del periodo scelto
+  const months=[...new Set(D.map(r=>r.date.slice(0,7)))].sort().slice(-12);
+  const mrows=months.map(m=>{const x=D.filter(r=>r.date.startsWith(m));return{m,t:sum(x.filter(r=>r.type==='torneo')),l:sum(x.filter(r=>r.type==='lezione'))}});
+  const max=Math.max(...mrows.map(r=>r.t+r.l),1);
+  const best=[...T].sort((a,b)=>b.amount-a.amount).slice(0,3);
+  const students=[...new Set(L.map(r=>r.desc).filter(Boolean))];
+  const hours=L.reduce((a,r)=>{const m=String(r.detail).match(/(\d+(?:[.,]\d+)?)\s*(min|h|or)/i);if(!m)return a;const n=Number(m[1].replace(',','.'));return a+(/min/i.test(m[2])?n/60:n)},0);
+  v.innerHTML='<div class="yr">'+['tutti',...years].map(y=>'<button data-y="'+y+'" aria-pressed="'+(y===yearSel)+'">'+(y==='tutti'?'Sempre':y)+'</button>').join('')+'</div>'+
+    '<div class="cards">'+
+      '<div class="card"><span>'+(yearSel==='tutti'?'Totale':'Nel '+yearSel)+'</span><b>'+eur(sum(D))+'</b><span>'+D.length+' guadagni registrati</span></div>'+
+      '<div class="card"><span>Tornei</span><b>'+eur(sum(T))+'</b><span>'+T.length+' premi'+(T.length?' · media '+eur(sum(T)/T.length):'')+'</span></div>'+
+      '<div class="card"><span>Lezioni</span><b>'+eur(sum(L))+'</b><span>'+L.length+' lezioni'+(hours?' · '+hours.toLocaleString('it-IT',{maximumFractionDigits:1})+' ore':'')+(students.length?' · '+students.length+' allievi':'')+'</span></div>'+
+    '</div>'+
+    '<h3>Mese per mese</h3><div class="bars">'+mrows.map(r=>'<div class="br"><span>'+parse(r.m+'-01').toLocaleDateString('it-IT',{month:'short',year:'2-digit'})+'</span><span class="t"><i class="a" style="width:'+(r.t/max*100).toFixed(1)+'%"></i><i class="b" style="width:'+(r.l/max*100).toFixed(1)+'%"></i></span><span class="num">'+eur(r.t+r.l)+'</span></div>').join('')+'</div>'+
+    '<div class="leg"><span><i style="background:var(--gold)"></i>tornei</span><span><i style="background:var(--dk)"></i>lezioni</span></div>'+
+    (best.length?'<h3>Premi più alti</h3><ol class="top">'+best.map(r=>'<li><b>'+eur(r.amount)+'</b>: '+esc(r.desc)+(r.detail?' ('+esc(r.detail)+')':'')+' <span class="mut">'+esc(fdate(r.date))+'</span></li>').join('')+'</ol>':'')+
+    (sum(L.filter(r=>!r.paid))?'<h3>Da incassare</h3><ul class="top">'+L.filter(r=>!r.paid).map(r=>'<li><b>'+eur(r.amount)+'</b>'+(r.desc?': '+esc(r.desc):'')+' <span class="mut">'+esc(fdate(r.date))+'</span></li>').join('')+'</ul>':'');
+}
+
+/* vista Elenco */
+let flt='tutti';
+function renderElenco(){
+  const v=$('v-elenco');
+  const D=[...data].filter(r=>flt==='tutti'||(flt==='da'?r.type==='lezione'&&!r.paid:r.type===flt)).sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0);
+  v.innerHTML='<h2>Elenco</h2><div class="flt">'+[['tutti','Tutti'],['torneo','Tornei'],['lezione','Lezioni'],['da','Da incassare']].map(([k,l])=>'<button data-f="'+k+'" aria-pressed="'+(k===flt)+'">'+l+'</button>').join('')+'</div>'+
+    (D.length?'<div class="list">'+D.map(r=>'<div class="it"><span class="ic '+(r.type==='torneo'?'T':'L')+'">'+(r.type==='torneo'?'T':'L')+'</span><div><div>'+esc(r.desc||(r.type==='lezione'?'Lezione':'Torneo'))+'</div><div class="d">'+esc(fdate(r.date))+(r.detail?' · '+esc(r.detail):'')+(r.type==='lezione'&&!r.paid?' · <span class="due">da incassare</span>':'')+'</div></div><span class="a">'+eur(r.amount)+'</span>'+
+      '<div class="acts">'+(r.type==='lezione'?'<button data-pay="'+esc(r.id)+'">'+(r.paid?'Segna da incassare':'Segna pagata')+'</button>':'')+'<button data-ed="'+esc(r.id)+'">Modifica</button><button data-del="'+esc(r.id)+'">Elimina</button></div></div>').join('')+'</div>'
+    :'<p class="mut">Niente da mostrare.</p>');
+}
+
+/* form Aggiungi */
+let ftype='torneo';
+function setType(t){
+  ftype=t;$('tT').setAttribute('aria-pressed',t==='torneo');$('tL').setAttribute('aria-pressed',t==='lezione');
+  $('lAmt').textContent=t==='torneo'?'Premio vinto (€)':'Compenso (€)';
+  $('lDesc').textContent=t==='torneo'?'Nome del torneo':'Allievo (nome o iniziali)';
+  $('fDesc').required=t==='torneo';
+  $('lDet').textContent=t==='torneo'?'Piazzamento (facoltativo)':'Durata (facoltativa)';
+  $('fDet').placeholder=t==='torneo'?'es. 1° assoluto, 3° under 16':'es. 60 min, 1,5 h';
+  $('paidRow').hidden=t!=='lezione';
+  $('descList').innerHTML=[...new Set(data.filter(r=>r.type===t).map(r=>r.desc).filter(Boolean))].map(s=>'<option value="'+esc(s)+'">').join('');
+}
+function resetForm(){$('f').reset();$('fId').value='';$('fDate').value=ymd(new Date());$('fPaid').checked=true;$('fCancel').hidden=true;$('fGo').textContent='Salva'}
+$('tT').onclick=()=>setType('torneo');$('tL').onclick=()=>setType('lezione');
+$('fCancel').onclick=()=>{resetForm();$('fMsg').textContent=''};
+$('f').addEventListener('submit',e=>{
+  e.preventDefault();
+  const amt=Number(String($('fAmt').value).replace(',','.'));
+  if(!$('fDate').value||!(amt>=0)){$('fMsg').innerHTML='<span class="err">Controlla data e importo.</span>';return}
+  const r={id:$('fId').value||uid(),date:$('fDate').value,type:ftype,desc:$('fDesc').value.trim(),detail:$('fDet').value.trim(),amount:Math.round(amt*100)/100,paid:ftype==='torneo'?true:$('fPaid').checked};
+  const i=data.findIndex(x=>x.id===r.id);
+  if(i>=0){data[i]=r;remote('upd',{row:r})}else{data.push(r);remote('add',{rows:[r]})}
+  save();renderAll();
+  $('fMsg').innerHTML='<span class="ok">Salvato: '+esc(r.type==='torneo'?(r.desc||'torneo'):'lezione')+', '+eur(r.amount)+'.</span>';
+  resetForm();setType(ftype);
+});
+
+/* collegamento */
+function showCloud(){$('cOff').hidden=!!cloud;$('cOn').hidden=!cloud}
+$('cGo').onclick=async()=>{
+  const url=$('cUrl').value.trim(),key=$('cKey').value.trim();
+  if(!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(url)){$('cMsg').innerHTML='<span class="err">L\'indirizzo deve iniziare con https://script.google.com/macros/s/ e finire con /exec.</span>';return}
+  if(!key){$('cMsg').innerHTML='<span class="err">Manca la chiave.</span>';return}
+  $('cMsg').textContent='Provo a collegarmi…';
+  const prev=cloud;cloud={url,key};
+  try{
+    const j=await api('read');try{localStorage.setItem(CKEY,JSON.stringify(cloud))}catch(e){}
+    const rows=j.rows||[];
+    if(!rows.length&&data.length)confirmBox('Il foglio è vuoto e su questo dispositivo ci sono '+data.length+' guadagni. Li carico nel foglio?','Carica nel foglio',()=>remote('replace',{rows:data}));
+    else{data=rows;save()}
+    $('cMsg').innerHTML='<span class="ok">Collegato. '+data.length+' guadagni nel foglio.</span>';renderAll();setSync('ok');
+  }catch(e){cloud=prev;$('cMsg').innerHTML='<span class="err">Collegamento non riuscito: '+esc(e.message)+'. Controlla indirizzo e chiave.</span>'}
+};
+$('cReload').onclick=()=>pull().then(()=>$('cMsg').textContent='Dati ricaricati dal foglio.');
+$('cOffB').onclick=()=>confirmBox('Scollegare questo dispositivo? I dati restano nel Foglio Google.','Scollega',()=>{cloud=null;try{localStorage.removeItem(CKEY)}catch(e){}$('cMsg').textContent='';renderAll()});
+
+/* navigazione ed eventi */
+const VIEWS=['guadagni','aggiungi','elenco','collega'];
+function go(v){if(!VIEWS.includes(v))v='guadagni';VIEWS.forEach(x=>$('v-'+x).hidden=x!==v);document.querySelectorAll('#nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v));if(location.hash!=='#'+v)history.replaceState(null,'','#'+v);window.scrollTo(0,0)}
+function renderAll(){renderHeader();renderGuadagni();renderElenco();drawSync();showCloud()}
+$('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.v)});
+document.addEventListener('click',e=>{
+  const t=e.target;
+  const g=t.closest('[data-go]');if(g){go(g.dataset.go);return}
+  const y=t.closest('[data-y]');if(y){yearSel=y.dataset.y;renderGuadagni();return}
+  const f=t.closest('[data-f]');if(f){flt=f.dataset.f;renderElenco();return}
+  const p=t.closest('[data-pay]');if(p){const r=data.find(x=>x.id===p.dataset.pay);if(r){r.paid=!r.paid;save();remote('upd',{row:r});renderAll()}return}
+  const d=t.closest('[data-del]');if(d){const r=data.find(x=>x.id===d.dataset.del);if(r)confirmBox('Eliminare "'+(r.desc||r.type)+'" del '+fdate(r.date)+' ('+eur(r.amount)+')?','Elimina',()=>{data=data.filter(x=>x.id!==r.id);save();remote('del',{ids:[r.id]});renderAll()});return}
+  const ed=t.closest('[data-ed]');if(ed){const r=data.find(x=>x.id===ed.dataset.ed);if(!r)return;go('aggiungi');setType(r.type);$('fId').value=r.id;$('fDate').value=r.date;$('fAmt').value=r.amount;$('fDesc').value=r.desc;$('fDet').value=r.detail;$('fPaid').checked=!!r.paid;$('fCancel').hidden=false;$('fGo').textContent='Salva modifica';$('fMsg').textContent='';return}
+});
+resetForm();setType('torneo');renderAll();go((location.hash||'').slice(1));pull();
+window.addEventListener('hashchange',()=>go(location.hash.slice(1)));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&cloud&&sync!=='busy')pull()});
+}
+</script>
+</body>
+</html>
