@@ -93,6 +93,7 @@ nav button[aria-current=true]{background:var(--bg);color:var(--ink);opacity:1;fo
 .leg i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:5px}
 .empty{background:var(--card);border:1px dashed var(--line);border-radius:14px;padding:22px;text-align:center}
 .top li{margin:4px 0}
+.fig{position:relative;height:240px;background:var(--card);border:1px solid var(--line);border-radius:14px}.fig>svg{position:absolute;inset:0;width:100%;height:100%;color:var(--ink)}
 </style>
 <main class="wrap">
 <section class="view" id="v-guadagni"></section>
@@ -174,7 +175,7 @@ dialog::backdrop{background:#0008}
 const $=id=>document.getElementById(id);
 const KEY='scacchi-dati-v1',CKEY='scacchi-cloud-v1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const eur=n=>n.toLocaleString('it-IT',{style:'currency',currency:'EUR',minimumFractionDigits:n%1?2:0,maximumFractionDigits:2});
+const eur=n=>n.toLocaleString('it-IT',{style:'currency',currency:'EUR',useGrouping:'always',minimumFractionDigits:n%1?2:0,maximumFractionDigits:2});
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const parse=s=>{const[a,b,c]=s.split('-').map(Number);return new Date(a,b-1,c)};
@@ -201,37 +202,77 @@ function remote(a,p){if(!cloud)return;setSync('busy');q=q.then(()=>api(a,p)).the
 async function pull(){if(!cloud)return;setSync('busy');try{const j=await api('read');data=j.rows||[];save();renderAll();setSync('ok')}catch(e){setSync('err',e.message)}}
 
 /* vista Guadagni */
-let yearSel='tutti';
 function renderHeader(){
   const T=data.filter(r=>r.type==='torneo'),L=data.filter(r=>r.type==='lezione');
-  const tot=sum(data);
-  const b=$('tot');const txt=eur(tot);if(b.textContent!==txt){b.textContent=txt;b.classList.remove('pop');void b.offsetWidth;b.classList.add('pop')}
+  const b=$('tot');const txt=eur(sum(data));if(b.textContent!==txt){b.textContent=txt;b.classList.remove('pop');void b.offsetWidth;b.classList.add('pop')}
   $('tTor').textContent=eur(sum(T));$('tLez').textContent=eur(sum(L));$('tDue').textContent=eur(sum(L.filter(r=>!r.paid)));
 }
+let per='anno';
+const PER=[['mese','Ultimo mese'],['trimestre','Ultimo trimestre'],['anno','Ultimo anno'],['totale','Totale']];
+const eurS=n=>n>=1000?(n/1000).toLocaleString('it-IT',{maximumFractionDigits:1})+'k €':Math.round(n)+' €';
+function startOf(p){if(p==='totale')return null;const t=new Date();t.setHours(0,0,0,0);if(p==='mese')t.setMonth(t.getMonth()-1);else if(p==='trimestre')t.setMonth(t.getMonth()-3);else t.setFullYear(t.getFullYear()-1);t.setDate(t.getDate()+1);return ymd(t)}
+const monday=d=>{const x=new Date(d);x.setDate(x.getDate()-((x.getDay()+6)%7));return x};
+function buckets(p,D){
+  const today=new Date();today.setHours(0,0,0,0);
+  const dates=D.map(r=>r.date).sort();
+  const st=startOf(p)||dates[0]||ymd(today);
+  let end=today;if(dates.length&&parse(dates[dates.length-1])>end)end=parse(dates[dates.length-1]);
+  let unit=(p==='mese'||p==='trimestre')?'week':'month';
+  if(p==='totale'&&(end.getFullYear()-parse(st).getFullYear())*12+end.getMonth()-parse(st).getMonth()>24)unit='year';
+  const keyOf=d=>unit==='week'?ymd(monday(d)):unit==='month'?ymd(d).slice(0,7):String(d.getFullYear());
+  const labOf=k=>unit==='week'?parse(k).toLocaleDateString('it-IT',{day:'numeric',month:'short'}):unit==='month'?parse(k+'-01').toLocaleDateString('it-IT',{month:'short',year:'2-digit'}):k;
+  const out=[];let d=unit==='week'?monday(parse(st)):unit==='month'?new Date(parse(st).getFullYear(),parse(st).getMonth(),1):new Date(parse(st).getFullYear(),0,1);
+  while(d<=end&&out.length<400){const k=keyOf(d);out.push({k,lab:labOf(k),t:0,l:0});if(unit==='week')d.setDate(d.getDate()+7);else if(unit==='month')d.setMonth(d.getMonth()+1);else d.setFullYear(d.getFullYear()+1)}
+  const idx=new Map(out.map((b,i)=>[b.k,i]));
+  D.forEach(r=>{const i=idx.get(keyOf(parse(r.date)));if(i!==undefined)out[i][r.type==='torneo'?'t':'l']+=r.amount});
+  return{rows:out,unit};
+}
+let chartData={rows:[],unit:'month'};
+function drawChart(){
+  const s=$('chart');if(!s)return;const W=s.clientWidth,H=s.clientHeight;if(!W)return;
+  const R=chartData.rows,n=R.length;if(!n){s.innerHTML='';return}
+  const L=W<420?40:50,Rm=8,T=18,B=26,iw=W-L-Rm,ih=H-T-B;
+  const max=Math.max(...R.map(r=>r.t+r.l),1);
+  const step=[1,2,5,10,20,25,50,100,200,250,500,1000,2000,5000,10000].find(x=>max/x<=4)||Math.ceil(max/4);
+  const top=Math.ceil(max/step)*step,Y=v=>T+ih-(v/top)*ih;
+  const bw=iw/n,gap=Math.min(bw*.25,10),w=Math.max(bw-gap,2);
+  let h='';
+  for(let v=0;v<=top+1e-9;v+=step)h+='<line x1="'+L+'" x2="'+(W-Rm)+'" y1="'+Y(v)+'" y2="'+Y(v)+'" stroke="currentColor" opacity=".12"/><text x="'+(L-6)+'" y="'+(Y(v)+4)+'" text-anchor="end" font-size="11" fill="currentColor" opacity=".7">'+eurS(v)+'</text>';
+  const every=Math.max(1,Math.ceil(n*(W<420?46:56)/iw));
+  const showVal=n<=14&&bw>=30;
+  R.forEach((r,i)=>{
+    const x=L+i*bw+gap/2,yt=Y(r.t),yl=Y(r.t+r.l);
+    if(r.t>0)h+='<rect x="'+x+'" y="'+yt+'" width="'+w+'" height="'+(T+ih-yt)+'" rx="3" fill="var(--gold)"><title>'+esc(r.lab)+': tornei '+eur(r.t)+'</title></rect>';
+    if(r.l>0)h+='<rect x="'+x+'" y="'+yl+'" width="'+w+'" height="'+(yt-yl)+'" rx="3" fill="var(--dk)"><title>'+esc(r.lab)+': lezioni '+eur(r.l)+'</title></rect>';
+    if(showVal&&r.t+r.l>0)h+='<text x="'+(x+w/2)+'" y="'+(yl-5)+'" text-anchor="middle" font-size="11" font-weight="600" fill="currentColor">'+eurS(r.t+r.l)+'</text>';
+    if(i%every===0)h+='<text x="'+(x+w/2)+'" y="'+(H-8)+'" text-anchor="middle" font-size="11" fill="currentColor" opacity=".7">'+esc(r.lab)+'</text>';
+  });
+  s.innerHTML=h;
+}
+const chartRO=new ResizeObserver(drawChart);
 function renderGuadagni(){
   const v=$('v-guadagni');
   if(!data.length){v.innerHTML='<div class="empty"><p>Non ci sono ancora guadagni registrati.</p><button class="pri" data-go="aggiungi">Aggiungi il primo</button></div>';return}
-  const years=[...new Set(data.map(r=>r.date.slice(0,4)))].sort().reverse();
-  if(yearSel!=='tutti'&&!years.includes(yearSel))yearSel='tutti';
-  const D=yearSel==='tutti'?data:data.filter(r=>r.date.startsWith(yearSel));
+  const st=startOf(per);
+  const D=st?data.filter(r=>r.date>=st):data;
   const T=D.filter(r=>r.type==='torneo'),L=D.filter(r=>r.type==='lezione');
-  // ultimi 12 mesi con dati del periodo scelto
-  const months=[...new Set(D.map(r=>r.date.slice(0,7)))].sort().slice(-12);
-  const mrows=months.map(m=>{const x=D.filter(r=>r.date.startsWith(m));return{m,t:sum(x.filter(r=>r.type==='torneo')),l:sum(x.filter(r=>r.type==='lezione'))}});
-  const max=Math.max(...mrows.map(r=>r.t+r.l),1);
+  chartData=buckets(per,D);
   const best=[...T].sort((a,b)=>b.amount-a.amount).slice(0,3);
   const students=[...new Set(L.map(r=>r.desc).filter(Boolean))];
-  const hours=L.reduce((a,r)=>{const m=String(r.detail).match(/(\d+(?:[.,]\d+)?)\s*(min|h|or)/i);if(!m)return a;const n=Number(m[1].replace(',','.'));return a+(/min/i.test(m[2])?n/60:n)},0);
-  v.innerHTML='<div class="yr">'+['tutti',...years].map(y=>'<button data-y="'+y+'" aria-pressed="'+(y===yearSel)+'">'+(y==='tutti'?'Sempre':y)+'</button>').join('')+'</div>'+
+  const hours=L.reduce((a,r)=>{const m=String(r.detail).match(/(\d+(?:[.,]\d+)?)\s*(min|h|or)/i);if(!m)return a;const x=Number(m[1].replace(',','.'));return a+(/min/i.test(m[2])?x/60:x)},0);
+  const perLab=PER.find(x=>x[0]===per)[1];
+  const unitLab={week:'settimana per settimana',month:'mese per mese',year:'anno per anno'}[chartData.unit];
+  const due=data.filter(r=>r.type==='lezione'&&!r.paid);
+  v.innerHTML='<div class="yr">'+PER.map(([k,l])=>'<button data-p="'+k+'" aria-pressed="'+(k===per)+'">'+l+'</button>').join('')+'</div>'+
     '<div class="cards">'+
-      '<div class="card"><span>'+(yearSel==='tutti'?'Totale':'Nel '+yearSel)+'</span><b>'+eur(sum(D))+'</b><span>'+D.length+' guadagni registrati</span></div>'+
-      '<div class="card"><span>Tornei</span><b>'+eur(sum(T))+'</b><span>'+T.length+' premi'+(T.length?' · media '+eur(sum(T)/T.length):'')+'</span></div>'+
+      '<div class="card"><span>'+perLab+'</span><b>'+eur(sum(D))+'</b><span>'+(st?'dal '+esc(fdate(st)):'da sempre')+' · '+D.length+' guadagni</span></div>'+
+      '<div class="card"><span>Tornei</span><b>'+eur(sum(T))+'</b><span>'+T.length+' premi'+(T.length?' · media '+eur(Math.round(sum(T)/T.length*100)/100):'')+'</span></div>'+
       '<div class="card"><span>Lezioni</span><b>'+eur(sum(L))+'</b><span>'+L.length+' lezioni'+(hours?' · '+hours.toLocaleString('it-IT',{maximumFractionDigits:1})+' ore':'')+(students.length?' · '+students.length+' allievi':'')+'</span></div>'+
     '</div>'+
-    '<h3>Mese per mese</h3><div class="bars">'+mrows.map(r=>'<div class="br"><span>'+parse(r.m+'-01').toLocaleDateString('it-IT',{month:'short',year:'2-digit'})+'</span><span class="t"><i class="a" style="width:'+(r.t/max*100).toFixed(1)+'%"></i><i class="b" style="width:'+(r.l/max*100).toFixed(1)+'%"></i></span><span class="num">'+eur(r.t+r.l)+'</span></div>').join('')+'</div>'+
-    '<div class="leg"><span><i style="background:var(--gold)"></i>tornei</span><span><i style="background:var(--dk)"></i>lezioni</span></div>'+
+    '<h3>Guadagni '+unitLab+'</h3>'+(D.length?'<div class="fig"><svg id="chart" role="img" aria-label="Grafico dei guadagni '+unitLab+'"></svg></div><div class="leg"><span><i style="background:var(--gold)"></i>tornei</span><span><i style="background:var(--dk)"></i>lezioni</span></div>':'<p class="mut">Nessun guadagno in questo periodo.</p>')+
     (best.length?'<h3>Premi più alti</h3><ol class="top">'+best.map(r=>'<li><b>'+eur(r.amount)+'</b>: '+esc(r.desc)+(r.detail?' ('+esc(r.detail)+')':'')+' <span class="mut">'+esc(fdate(r.date))+'</span></li>').join('')+'</ol>':'')+
-    (sum(L.filter(r=>!r.paid))?'<h3>Da incassare</h3><ul class="top">'+L.filter(r=>!r.paid).map(r=>'<li><b>'+eur(r.amount)+'</b>'+(r.desc?': '+esc(r.desc):'')+' <span class="mut">'+esc(fdate(r.date))+'</span></li>').join('')+'</ul>':'');
+    (due.length?'<h3>Da incassare</h3><ul class="top">'+due.map(r=>'<li><b>'+eur(r.amount)+'</b>'+(r.desc?': '+esc(r.desc):'')+' <span class="mut">'+esc(fdate(r.date))+'</span></li>').join('')+'</ul>':'');
+  const c=$('chart');if(c){chartRO.disconnect();chartRO.observe(c);drawChart()}
 }
 
 /* vista Elenco */
@@ -299,7 +340,7 @@ $('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go
 document.addEventListener('click',e=>{
   const t=e.target;
   const g=t.closest('[data-go]');if(g){go(g.dataset.go);return}
-  const y=t.closest('[data-y]');if(y){yearSel=y.dataset.y;renderGuadagni();return}
+  const pp=t.closest('[data-p]');if(pp){per=pp.dataset.p;renderGuadagni();return}
   const f=t.closest('[data-f]');if(f){flt=f.dataset.f;renderElenco();return}
   const p=t.closest('[data-pay]');if(p){const r=data.find(x=>x.id===p.dataset.pay);if(r){r.paid=!r.paid;save();remote('upd',{row:r});renderAll()}return}
   const d=t.closest('[data-del]');if(d){const r=data.find(x=>x.id===d.dataset.del);if(r)confirmBox('Eliminare "'+(r.desc||r.type)+'" del '+fdate(r.date)+' ('+eur(r.amount)+')?','Elimina',()=>{data=data.filter(x=>x.id!==r.id);save();remote('del',{ids:[r.id]});renderAll()});return}
