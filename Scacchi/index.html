@@ -21,6 +21,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#f7f5ee,#151412);--ink:light-dark(#22211d,#f2efe6);--mut:light-dark(#6b675c,#a8a294);--card:light-dark(#fff,#201f1b);--line:light-dark(#e3dfd2,#33312b);--wood:#2b2a26;--dk:#769656;--lt:#eeeed2;--gold:#e8b33c;--good:light-dark(#3f7a2a,#8fcf6a);--bad:light-dark(#b3361d,#ff8a70)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Outfit,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:Fraunces,Georgia,serif;font-weight:600;line-height:1.1;margin:0}
 h2{font-size:24px;margin:4px 0 12px}h3{font-size:18px;margin:22px 0 8px}
@@ -93,6 +94,7 @@ nav button[aria-current=true]{background:var(--bg);color:var(--ink);opacity:1;fo
 .leg i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:5px}
 .empty{background:var(--card);border:1px dashed var(--line);border-radius:14px;padding:22px;text-align:center}
 .top li{margin:4px 0}
+.cadt{width:100%;border-collapse:collapse;font-size:15px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}.cadt th,.cadt td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}.cadt th{font-size:13px;color:var(--mut);font-weight:600}.cadt .num{text-align:right}.cadt tr:last-child td{border-bottom:0}
 .fig{position:relative;height:240px;background:var(--card);border:1px solid var(--line);border-radius:14px}.fig>svg{position:absolute;inset:0;width:100%;height:100%;color:var(--ink)}
 </style>
 <main class="wrap">
@@ -107,6 +109,10 @@ form label{display:block;font-size:14px;color:var(--mut);margin-bottom:4px}
 .chk{display:flex;align-items:center;gap:10px;font-size:16px;color:var(--ink)}
 .chk input{width:22px;height:22px}
 .msg{min-height:1.5em;font-size:15px}
+.cad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.cad button[aria-pressed=true]{background:var(--gold);color:#2b2a26;border-color:var(--gold);font-weight:600}
+.chipc{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--line);color:var(--ink);margin-left:6px;vertical-align:1px}
+.cadq{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--bad)}
 .ok{color:var(--good)}.err{color:var(--bad)}
 </style>
 <section class="view" id="v-aggiungi" hidden>
@@ -118,6 +124,7 @@ form label{display:block;font-size:14px;color:var(--mut);margin-bottom:4px}
       <div><label for="fAmt" id="lAmt">Premio vinto (€)</label><input type="number" id="fAmt" step="0.01" min="0" inputmode="decimal" required></div>
     </div>
     <div><label for="fDesc" id="lDesc">Nome del torneo</label><input id="fDesc" list="descList" required></div>
+    <div id="cadRow"><label>Cadenza</label><div class="cad" id="fCad"><button type="button" data-c="standard" aria-pressed="false">Standard</button><button type="button" data-c="rapid" aria-pressed="false">Rapid</button><button type="button" data-c="blitz" aria-pressed="false">Blitz</button></div></div>
     <div><label for="fDet" id="lDet">Piazzamento (facoltativo)</label><input id="fDet" placeholder="es. 1° assoluto, 3° under 16"></div>
     <label class="chk" id="paidRow" hidden><input type="checkbox" id="fPaid" checked> Già pagata</label>
     <input type="hidden" id="fId">
@@ -199,7 +206,9 @@ function setSync(s,m){sync=s;drawSync();if(s==='err')alertBox('Non riesco a parl
 async function api(a,p){const r=await fetch(cloud.url,{method:'POST',body:JSON.stringify(Object.assign({k:cloud.key,a},p||{}))});const j=await r.json();if(!j.ok)throw new Error(j.error||'errore');return j}
 let q=Promise.resolve();
 function remote(a,p){if(!cloud)return;setSync('busy');q=q.then(()=>api(a,p)).then(()=>setSync('ok')).catch(e=>setSync('err',e.message))}
-async function pull(){if(!cloud)return;setSync('busy');try{const j=await api('read');data=j.rows||[];save();renderAll();setSync('ok')}catch(e){setSync('err',e.message)}}
+let warnedV=false;
+function checkV(j){if(j.v!==2&&!warnedV){warnedV=true;alertBox('Lo script del Foglio Google è la versione vecchia e non salva la cadenza dei tornei. Aggiorna lo script (Gestisci deployment, Nuova versione) prima di impostare le cadenze.')}}
+async function pull(){if(!cloud)return;setSync('busy');try{const j=await api('read');checkV(j);data=j.rows||[];save();renderAll();setSync('ok')}catch(e){setSync('err',e.message)}}
 
 /* vista Guadagni */
 function renderHeader(){
@@ -269,6 +278,7 @@ function renderGuadagni(){
       '<div class="card"><span>Tornei</span><b>'+eur(sum(T))+'</b><span>'+T.length+' premi'+(T.length?' · media '+eur(Math.round(sum(T)/T.length*100)/100):'')+'</span></div>'+
       '<div class="card"><span>Lezioni</span><b>'+eur(sum(L))+'</b><span>'+L.length+' lezioni'+(hours?' · '+hours.toLocaleString('it-IT',{maximumFractionDigits:1})+' ore':'')+(students.length?' · '+students.length+' allievi':'')+'</span></div>'+
     '</div>'+
+    (T.length?'<h3>Tornei per cadenza</h3><table class="cadt"><thead><tr><th>Cadenza</th><th class="num">Premi</th><th class="num">Totale</th><th class="num">Media</th></tr></thead><tbody>'+[...CADS,['','Non indicata']].map(([k,l])=>{const x=T.filter(r=>(r.cad||'')===k);if(!x.length&&!k)return'';return'<tr><td>'+l+'</td><td class="num">'+x.length+'</td><td class="num">'+eur(sum(x))+'</td><td class="num">'+(x.length?eur(Math.round(sum(x)/x.length*100)/100):'—')+'</td></tr>'}).join('')+'</tbody></table>'+(T.some(r=>!r.cad)?'<p class="mut">Alcuni tornei non hanno la cadenza: impostala da <a href="#elenco" data-go="elenco">Elenco</a>, filtro "Senza cadenza".</p>':''):'')+
     '<h3>Guadagni '+unitLab+'</h3>'+(D.length?'<div class="fig"><svg id="chart" role="img" aria-label="Grafico dei guadagni '+unitLab+'"></svg></div><div class="leg"><span><i style="background:var(--gold)"></i>tornei</span><span><i style="background:var(--dk)"></i>lezioni</span></div>':'<p class="mut">Nessun guadagno in questo periodo.</p>')+
     (best.length?'<h3>Premi più alti</h3><ol class="top">'+best.map(r=>'<li><b>'+eur(r.amount)+'</b>: '+esc(r.desc)+(r.detail?' ('+esc(r.detail)+')':'')+' <span class="mut">'+esc(fdate(r.date))+'</span></li>').join('')+'</ol>':'')+
     (due.length?'<h3>Da incassare</h3><ul class="top">'+due.map(r=>'<li><b>'+eur(r.amount)+'</b>'+(r.desc?': '+esc(r.desc):'')+' <span class="mut">'+esc(fdate(r.date))+'</span></li>').join('')+'</ul>':'');
@@ -279,15 +289,20 @@ function renderGuadagni(){
 let flt='tutti';
 function renderElenco(){
   const v=$('v-elenco');
-  const D=[...data].filter(r=>flt==='tutti'||(flt==='da'?r.type==='lezione'&&!r.paid:r.type===flt)).sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0);
-  v.innerHTML='<h2>Elenco</h2><div class="flt">'+[['tutti','Tutti'],['torneo','Tornei'],['lezione','Lezioni'],['da','Da incassare']].map(([k,l])=>'<button data-f="'+k+'" aria-pressed="'+(k===flt)+'">'+l+'</button>').join('')+'</div>'+
-    (D.length?'<div class="list">'+D.map(r=>'<div class="it"><span class="ic '+(r.type==='torneo'?'T':'L')+'">'+(r.type==='torneo'?'T':'L')+'</span><div><div>'+esc(r.desc||(r.type==='lezione'?'Lezione':'Torneo'))+'</div><div class="d">'+esc(fdate(r.date))+(r.detail?' · '+esc(r.detail):'')+(r.type==='lezione'&&!r.paid?' · <span class="due">da incassare</span>':'')+'</div></div><span class="a">'+eur(r.amount)+'</span>'+
-      '<div class="acts">'+(r.type==='lezione'?'<button data-pay="'+esc(r.id)+'">'+(r.paid?'Segna da incassare':'Segna pagata')+'</button>':'')+'<button data-ed="'+esc(r.id)+'">Modifica</button><button data-del="'+esc(r.id)+'">Elimina</button></div></div>').join('')+'</div>'
+  const noCad=data.filter(r=>r.type==='torneo'&&!r.cad).length;if(flt==='nocad'&&!noCad)flt='tutti';
+  const D=[...data].filter(r=>flt==='tutti'||(flt==='da'?r.type==='lezione'&&!r.paid:flt==='nocad'?r.type==='torneo'&&!r.cad:CADS.some(c=>c[0]===flt)?r.type==='torneo'&&r.cad===flt:r.type===flt)).sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0);
+  v.innerHTML='<h2>Elenco</h2><div class="flt">'+[['tutti','Tutti'],['torneo','Tornei'],...CADS,['lezione','Lezioni'],['da','Da incassare'],...(noCad?[['nocad','Senza cadenza ('+noCad+')']]:[])].map(([k,l])=>'<button data-f="'+k+'" aria-pressed="'+(k===flt)+'">'+l+'</button>').join('')+'</div>'+
+    (D.length?'<div class="list">'+D.map(r=>'<div class="it"><span class="ic '+(r.type==='torneo'?'T':'L')+'">'+(r.type==='torneo'?'T':'L')+'</span><div><div>'+esc(r.desc||(r.type==='lezione'?'Lezione':'Torneo'))+(r.type==='torneo'&&r.cad?'<span class="chipc">'+cadLab(r.cad)+'</span>':'')+'</div><div class="d">'+esc(fdate(r.date))+(r.detail?' · '+esc(r.detail):'')+(r.type==='lezione'&&!r.paid?' · <span class="due">da incassare</span>':'')+'</div></div><span class="a">'+eur(r.amount)+'</span>'+
+      (r.type==='torneo'&&!r.cad?'<div class="acts cadq">Cadenza:'+CADS.map(([k,l])=>'<button data-setcad="'+k+'" data-id="'+esc(r.id)+'">'+l+'</button>').join('')+'</div>':'')+'<div class="acts">'+(r.type==='lezione'?'<button data-pay="'+esc(r.id)+'">'+(r.paid?'Segna da incassare':'Segna pagata')+'</button>':'')+'<button data-ed="'+esc(r.id)+'">Modifica</button><button data-del="'+esc(r.id)+'">Elimina</button></div></div>').join('')+'</div>'
     :'<p class="mut">Niente da mostrare.</p>');
 }
 
 /* form Aggiungi */
-let ftype='torneo';
+let ftype='torneo',fcad='';
+const CADS=[['standard','Standard'],['rapid','Rapid'],['blitz','Blitz']];
+const cadLab=c=>(CADS.find(x=>x[0]===c)||[0,'Non indicata'])[1];
+function setCad(c){fcad=c;document.querySelectorAll('#fCad button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===c))}
+$('fCad').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(b)setCad(b.dataset.c)});
 function setType(t){
   ftype=t;$('tT').setAttribute('aria-pressed',t==='torneo');$('tL').setAttribute('aria-pressed',t==='lezione');
   $('lAmt').textContent=t==='torneo'?'Premio vinto (€)':'Compenso (€)';
@@ -295,17 +310,18 @@ function setType(t){
   $('fDesc').required=t==='torneo';
   $('lDet').textContent=t==='torneo'?'Piazzamento (facoltativo)':'Durata (facoltativa)';
   $('fDet').placeholder=t==='torneo'?'es. 1° assoluto, 3° under 16':'es. 60 min, 1,5 h';
-  $('paidRow').hidden=t!=='lezione';
+  $('paidRow').hidden=t!=='lezione';$('cadRow').hidden=t!=='torneo';
   $('descList').innerHTML=[...new Set(data.filter(r=>r.type===t).map(r=>r.desc).filter(Boolean))].map(s=>'<option value="'+esc(s)+'">').join('');
 }
-function resetForm(){$('f').reset();$('fId').value='';$('fDate').value=ymd(new Date());$('fPaid').checked=true;$('fCancel').hidden=true;$('fGo').textContent='Salva'}
+function resetForm(){$('f').reset();$('fId').value='';$('fDate').value=ymd(new Date());$('fPaid').checked=true;$('fCancel').hidden=true;$('fGo').textContent='Salva';setCad('')}
 $('tT').onclick=()=>setType('torneo');$('tL').onclick=()=>setType('lezione');
 $('fCancel').onclick=()=>{resetForm();$('fMsg').textContent=''};
 $('f').addEventListener('submit',e=>{
   e.preventDefault();
   const amt=Number(String($('fAmt').value).replace(',','.'));
   if(!$('fDate').value||!(amt>=0)){$('fMsg').innerHTML='<span class="err">Controlla data e importo.</span>';return}
-  const r={id:$('fId').value||uid(),date:$('fDate').value,type:ftype,desc:$('fDesc').value.trim(),detail:$('fDet').value.trim(),amount:Math.round(amt*100)/100,paid:ftype==='torneo'?true:$('fPaid').checked};
+  if(ftype==='torneo'&&!fcad){$('fMsg').innerHTML='<span class="err">Scegli la cadenza: Standard, Rapid o Blitz.</span>';return}
+  const r={id:$('fId').value||uid(),date:$('fDate').value,type:ftype,cad:ftype==='torneo'?fcad:'',desc:$('fDesc').value.trim(),detail:$('fDet').value.trim(),amount:Math.round(amt*100)/100,paid:ftype==='torneo'?true:$('fPaid').checked};
   const i=data.findIndex(x=>x.id===r.id);
   if(i>=0){data[i]=r;remote('upd',{row:r})}else{data.push(r);remote('add',{rows:[r]})}
   save();renderAll();
@@ -339,12 +355,13 @@ function renderAll(){renderHeader();renderGuadagni();renderElenco();drawSync();s
 $('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.v)});
 document.addEventListener('click',e=>{
   const t=e.target;
-  const g=t.closest('[data-go]');if(g){go(g.dataset.go);return}
+  const g=t.closest('[data-go]');if(g){e.preventDefault();if(g.dataset.go==='elenco'&&data.some(r=>r.type==='torneo'&&!r.cad)){flt='nocad';renderElenco()}go(g.dataset.go);return}
   const pp=t.closest('[data-p]');if(pp){per=pp.dataset.p;renderGuadagni();return}
   const f=t.closest('[data-f]');if(f){flt=f.dataset.f;renderElenco();return}
+  const sc=t.closest('[data-setcad]');if(sc){const r=data.find(x=>x.id===sc.dataset.id);if(r){r.cad=sc.dataset.setcad;save();remote('upd',{row:r});renderAll()}return}
   const p=t.closest('[data-pay]');if(p){const r=data.find(x=>x.id===p.dataset.pay);if(r){r.paid=!r.paid;save();remote('upd',{row:r});renderAll()}return}
   const d=t.closest('[data-del]');if(d){const r=data.find(x=>x.id===d.dataset.del);if(r)confirmBox('Eliminare "'+(r.desc||r.type)+'" del '+fdate(r.date)+' ('+eur(r.amount)+')?','Elimina',()=>{data=data.filter(x=>x.id!==r.id);save();remote('del',{ids:[r.id]});renderAll()});return}
-  const ed=t.closest('[data-ed]');if(ed){const r=data.find(x=>x.id===ed.dataset.ed);if(!r)return;go('aggiungi');setType(r.type);$('fId').value=r.id;$('fDate').value=r.date;$('fAmt').value=r.amount;$('fDesc').value=r.desc;$('fDet').value=r.detail;$('fPaid').checked=!!r.paid;$('fCancel').hidden=false;$('fGo').textContent='Salva modifica';$('fMsg').textContent='';return}
+  const ed=t.closest('[data-ed]');if(ed){const r=data.find(x=>x.id===ed.dataset.ed);if(!r)return;go('aggiungi');setType(r.type);$('fId').value=r.id;$('fDate').value=r.date;$('fAmt').value=r.amount;$('fDesc').value=r.desc;$('fDet').value=r.detail;$('fPaid').checked=!!r.paid;setCad(r.cad||'');$('fCancel').hidden=false;$('fGo').textContent='Salva modifica';$('fMsg').textContent='';return}
 });
 resetForm();setType('torneo');renderAll();go((location.hash||'').slice(1));pull();
 window.addEventListener('hashchange',()=>go(location.hash.slice(1)));
