@@ -219,13 +219,15 @@ function renderHeader(){
 let per='anno';
 const PER=[['mese','Ultimo mese'],['trimestre','Ultimo trimestre'],['anno','Ultimo anno'],['totale','Totale']];
 const eurS=n=>n>=1000?(n/1000).toLocaleString('it-IT',{maximumFractionDigits:1})+'k €':Math.round(n)+' €';
-function startOf(p){if(p==='totale')return null;const t=new Date();t.setHours(0,0,0,0);if(p==='mese')t.setMonth(t.getMonth()-1);else if(p==='trimestre')t.setMonth(t.getMonth()-3);else t.setFullYear(t.getFullYear()-1);t.setDate(t.getDate()+1);return ymd(t)}
+function startOf(p){if(p==='totale')return null;if(/^y\d{4}$/.test(p))return p.slice(1)+'-01-01';const t=new Date();t.setHours(0,0,0,0);if(p==='mese')t.setMonth(t.getMonth()-1);else if(p==='trimestre')t.setMonth(t.getMonth()-3);else t.setFullYear(t.getFullYear()-1);t.setDate(t.getDate()+1);return ymd(t)}
 const monday=d=>{const x=new Date(d);x.setDate(x.getDate()-((x.getDay()+6)%7));return x};
 function buckets(p,D){
   const today=new Date();today.setHours(0,0,0,0);
   const dates=D.map(r=>r.date).sort();
+  const yr=/^y\d{4}$/.test(p)?Number(p.slice(1)):0;
   const st=startOf(p)||dates[0]||ymd(today);
   let end=today;if(dates.length&&parse(dates[dates.length-1])>end)end=parse(dates[dates.length-1]);
+  if(yr)end=new Date(yr,11,31);
   let unit=(p==='mese'||p==='trimestre')?'week':'month';
   if(p==='totale'&&(end.getFullYear()-parse(st).getFullYear())*12+end.getMonth()-parse(st).getMonth()>24)unit='year';
   const keyOf=d=>unit==='week'?ymd(monday(d)):unit==='month'?ymd(d).slice(0,7):String(d.getFullYear());
@@ -262,22 +264,27 @@ const chartRO=new ResizeObserver(drawChart);
 function renderGuadagni(){
   const v=$('v-guadagni');
   if(!data.length){v.innerHTML='<div class="empty"><p>Non ci sono ancora guadagni registrati.</p><button class="pri" data-go="aggiungi">Aggiungi il primo</button></div>';return}
+  const years=[...new Set(data.map(r=>r.date.slice(0,4)))].sort().reverse();
+  const PERS=[...PER,...years.map(y=>['y'+y,y])];
+  if(!PERS.some(x=>x[0]===per))per='anno';
+  const isY=/^y\d{4}$/.test(per);
   const st=startOf(per);
-  const D=st?data.filter(r=>r.date>=st):data;
+  const D=isY?data.filter(r=>r.date.startsWith(per.slice(1))):st?data.filter(r=>r.date>=st):data;
   const T=D.filter(r=>r.type==='torneo'),L=D.filter(r=>r.type==='lezione');
   chartData=buckets(per,D);
   const best=[...T].sort((a,b)=>b.amount-a.amount).slice(0,3);
   const students=[...new Set(L.map(r=>r.desc).filter(Boolean))];
   const hours=L.reduce((a,r)=>{const m=String(r.detail).match(/(\d+(?:[.,]\d+)?)\s*(min|h|or)/i);if(!m)return a;const x=Number(m[1].replace(',','.'));return a+(/min/i.test(m[2])?x/60:x)},0);
-  const perLab=PER.find(x=>x[0]===per)[1];
+  const perLab=isY?'Anno '+per.slice(1):PERS.find(x=>x[0]===per)[1];
   const unitLab={week:'settimana per settimana',month:'mese per mese',year:'anno per anno'}[chartData.unit];
   const due=data.filter(r=>r.type==='lezione'&&!r.paid);
-  v.innerHTML='<div class="yr">'+PER.map(([k,l])=>'<button data-p="'+k+'" aria-pressed="'+(k===per)+'">'+l+'</button>').join('')+'</div>'+
+  v.innerHTML='<div class="yr">'+PERS.map(([k,l])=>'<button data-p="'+k+'" aria-pressed="'+(k===per)+'">'+l+'</button>').join('')+'</div>'+
     '<div class="cards">'+
-      '<div class="card"><span>'+perLab+'</span><b>'+eur(sum(D))+'</b><span>'+(st?'dal '+esc(fdate(st)):'da sempre')+' · '+D.length+' guadagni</span></div>'+
+      '<div class="card"><span>'+perLab+'</span><b>'+eur(sum(D))+'</b><span>'+(isY?'da gennaio a dicembre':st?'dal '+esc(fdate(st)):'da sempre')+' · '+D.length+' guadagni</span></div>'+
       '<div class="card"><span>Tornei</span><b>'+eur(sum(T))+'</b><span>'+T.length+' premi'+(T.length?' · media '+eur(Math.round(sum(T)/T.length*100)/100):'')+'</span></div>'+
       '<div class="card"><span>Lezioni</span><b>'+eur(sum(L))+'</b><span>'+L.length+' lezioni'+(hours?' · '+hours.toLocaleString('it-IT',{maximumFractionDigits:1})+' ore':'')+(students.length?' · '+students.length+' allievi':'')+'</span></div>'+
     '</div>'+
+    (per==='totale'&&years.length?'<h3>Anno per anno</h3><table class="cadt"><thead><tr><th>Anno</th><th class="num">Tornei</th><th class="num">Lezioni</th><th class="num">Totale</th></tr></thead><tbody>'+years.map(y=>{const x=data.filter(r=>r.date.startsWith(y));return'<tr><td><a href="#guadagni" data-p="y'+y+'">'+y+'</a></td><td class="num">'+eur(sum(x.filter(r=>r.type==="torneo")))+'</td><td class="num">'+eur(sum(x.filter(r=>r.type==="lezione")))+'</td><td class="num"><b>'+eur(sum(x))+'</b></td></tr>'}).join('')+'</tbody></table>':'')+
     (T.length?'<h3>Tornei per cadenza</h3><table class="cadt"><thead><tr><th>Cadenza</th><th class="num">Premi</th><th class="num">Totale</th><th class="num">Media</th></tr></thead><tbody>'+[...CADS,['','Non indicata']].map(([k,l])=>{const x=T.filter(r=>(r.cad||'')===k);if(!x.length&&!k)return'';return'<tr><td>'+l+'</td><td class="num">'+x.length+'</td><td class="num">'+eur(sum(x))+'</td><td class="num">'+(x.length?eur(Math.round(sum(x)/x.length*100)/100):'—')+'</td></tr>'}).join('')+'</tbody></table>'+(T.some(r=>!r.cad)?'<p class="mut">Alcuni tornei non hanno la cadenza: impostala da <a href="#elenco" data-go="elenco">Elenco</a>, filtro "Senza cadenza".</p>':''):'')+
     '<h3>Guadagni '+unitLab+'</h3>'+(D.length?'<div class="fig"><svg id="chart" role="img" aria-label="Grafico dei guadagni '+unitLab+'"></svg></div><div class="leg"><span><i style="background:var(--gold)"></i>tornei</span><span><i style="background:var(--dk)"></i>lezioni</span></div>':'<p class="mut">Nessun guadagno in questo periodo.</p>')+
     (best.length?'<h3>Premi più alti</h3><ol class="top">'+best.map(r=>'<li><b>'+eur(r.amount)+'</b>: '+esc(r.desc)+(r.detail?' ('+esc(r.detail)+')':'')+' <span class="mut">'+esc(fdate(r.date))+'</span></li>').join('')+'</ol>':'')+
