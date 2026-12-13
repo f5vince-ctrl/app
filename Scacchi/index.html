@@ -167,6 +167,7 @@ form label{display:block;font-size:14px;color:var(--mut);margin-bottom:4px}
     <p class="msg" id="cMsg"></p>
   </div>
   <p class="mut">Senza collegamento i dati restano solo su questo dispositivo.</p>
+  <p class="mut" id="appv"></p>
 </section>
 </main>
 
@@ -371,8 +372,24 @@ document.addEventListener('click',e=>{
   const ed=t.closest('[data-ed]');if(ed){const r=data.find(x=>x.id===ed.dataset.ed);if(!r)return;go('aggiungi');setType(r.type);$('fId').value=r.id;$('fDate').value=r.date;$('fAmt').value=r.amount;$('fDesc').value=r.desc;$('fDet').value=r.detail;$('fPaid').checked=!!r.paid;setCad(r.cad||'');$('fCancel').hidden=false;$('fGo').textContent='Salva modifica';$('fMsg').textContent='';return}
 });
 resetForm();setType('torneo');renderAll();go((location.hash||'').slice(1));pull();
+/* aggiornamento automatico della pagina: se su GitHub c'è una versione nuova, la scarica e ricarica */
+const APPV='2026-12-13b';
+function checkUpdate(){
+  try{
+    fetch(location.pathname,{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
+      const m=t.match(/const APPV='([^']+)'/);
+      if(!m||m[1]===APPV)return;
+      let last='';try{last=sessionStorage.getItem('scacchi-upd')||''}catch(e){}
+      if(last===m[1])return; // evita ricariche in loop
+      try{sessionStorage.setItem('scacchi-upd',m[1])}catch(e){}
+      fetch(location.pathname,{cache:'reload'}).then(()=>location.reload()).catch(()=>{});
+    }).catch(()=>{});
+  }catch(e){}
+}
+checkUpdate();
+$('appv').textContent='Versione della pagina: '+APPV;
 window.addEventListener('hashchange',()=>go(location.hash.slice(1)));
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&cloud&&sync!=='busy')pull()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;checkUpdate();if(cloud&&sync!=='busy')pull()});
 }
 </script>
 </body>
