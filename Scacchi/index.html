@@ -72,6 +72,7 @@ nav button[aria-current=true]{background:var(--bg);color:var(--ink);opacity:1;fo
     <button data-v="guadagni" aria-current="true">Guadagni</button>
     <button data-v="aggiungi">Aggiungi</button>
     <button data-v="elenco">Elenco</button>
+    <button data-v="spese">Spese</button>
     <button data-v="collega">Collegamento</button>
   </nav>
 </div></header>
@@ -154,6 +155,35 @@ form label{display:block;font-size:14px;color:var(--mut);margin-bottom:4px}
 .step{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
 .step p{margin:0 0 10px}
 </style>
+<style>
+.spf{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+.spf select{width:100%}
+.it .ic.S{background:#b3361d;color:#fff}
+.neg{color:var(--bad)}.pos{color:var(--good)}
+.warnbox{background:light-dark(#fff3e0,#3a2a12);border-left:4px solid var(--bad);padding:10px 14px;border-radius:8px;margin:10px 0;font-size:15px}
+</style>
+<section class="view" id="v-spese" hidden>
+  <h2>Spese</h2>
+  <div id="spWarn"></div>
+  <details class="spf" id="spBox"><summary style="cursor:pointer;font-weight:600">Aggiungi una spesa</summary>
+  <form id="sf" style="margin-top:12px">
+    <div class="row2">
+      <div><label for="sDate">Data</label><input type="date" id="sDate" required></div>
+      <div><label for="sAmt">Importo (€)</label><input type="number" id="sAmt" step="0.01" min="0" inputmode="decimal" required></div>
+    </div>
+    <div class="row2">
+      <div><label for="sCat">Categoria</label><select id="sCat"></select></div>
+      <div><label for="sTour">Torneo collegato (facoltativo)</label><input id="sTour" list="tourList" placeholder="es. Festival di Arco"></div>
+    </div>
+    <div><label for="sDesc">Descrizione (facoltativa)</label><input id="sDesc" placeholder="es. treno andata e ritorno"></div>
+    <input type="hidden" id="sId">
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="pri" id="sGo">Salva spesa</button><button type="button" id="sCancel" hidden>Annulla modifica</button></div>
+    <div class="msg" id="sMsg"></div>
+  </form></details>
+  <datalist id="tourList"></datalist>
+  <div id="spBody"></div>
+</section>
+
 <section class="view" id="v-collega" hidden>
   <h2>Collegamento</h2>
   <div class="step">
@@ -191,7 +221,10 @@ const fdate=s=>parse(s).toLocaleDateString('it-IT',{day:'numeric',month:'short',
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const sum=a=>a.reduce((x,r)=>x+r.amount,0);
 
-let data=[],cloud=null,sync='';
+let data=[],cloud=null,sync='',spese=[],serverV=0;
+const SKEY='scacchi-spese-v1';
+try{spese=JSON.parse(localStorage.getItem(SKEY)||'[]')}catch(e){spese=[]}
+const saveS=()=>{try{localStorage.setItem(SKEY,JSON.stringify(spese))}catch(e){}};
 try{data=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){data=[]}
 try{cloud=JSON.parse(localStorage.getItem(CKEY)||'null')}catch(e){cloud=null}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){}};
@@ -208,8 +241,8 @@ async function api(a,p){const r=await fetch(cloud.url,{method:'POST',body:JSON.s
 let q=Promise.resolve();
 function remote(a,p){if(!cloud)return;setSync('busy');q=q.then(()=>api(a,p)).then(()=>setSync('ok')).catch(e=>setSync('err',e.message))}
 let warnedV=false;
-function checkV(j){if(j.v!==2&&!warnedV){warnedV=true;alertBox('Lo script del Foglio Google è la versione vecchia e non salva la cadenza dei tornei. Aggiorna lo script (Gestisci deployment, Nuova versione) prima di impostare le cadenze.')}}
-async function pull(){if(!cloud)return;setSync('busy');try{const j=await api('read');checkV(j);data=j.rows||[];save();renderAll();setSync('ok')}catch(e){setSync('err',e.message)}}
+function checkV(j){serverV=Number(j.v)||1;if(serverV<2&&!warnedV){warnedV=true;alertBox('Lo script del Foglio Google è la versione vecchia e non salva la cadenza dei tornei. Aggiorna lo script (Gestisci deployment, Nuova versione) prima di impostare le cadenze.')}}
+async function pull(){if(!cloud)return;setSync('busy');try{const j=await api('read');checkV(j);data=j.rows||[];save();if(serverV>=3){spese=j.spese||[];saveS()}renderAll();setSync('ok')}catch(e){setSync('err',e.message)}}
 
 /* vista Guadagni */
 function renderHeader(){
@@ -350,30 +383,82 @@ $('cGo').onclick=async()=>{
     const rows=j.rows||[];
     if(!rows.length&&data.length)confirmBox('Il foglio è vuoto e su questo dispositivo ci sono '+data.length+' guadagni. Li carico nel foglio?','Carica nel foglio',()=>remote('replace',{rows:data}));
     else{data=rows;save()}
+    serverV=Number(j.v)||1;
+    if(serverV>=3){const sr=j.spese||[];if(!sr.length&&spese.length)confirmBox('Nel foglio non ci sono spese e su questo dispositivo ce ne sono '+spese.length+'. Le carico nella scheda spese?','Carica le spese',()=>remoteS('replace',{rows:spese}));else{spese=sr;saveS()}}
     $('cMsg').innerHTML='<span class="ok">Collegato. '+data.length+' guadagni nel foglio.</span>';renderAll();setSync('ok');
   }catch(e){cloud=prev;$('cMsg').innerHTML='<span class="err">Collegamento non riuscito: '+esc(e.message)+'. Controlla indirizzo e chiave.</span>'}
 };
 $('cReload').onclick=()=>pull().then(()=>$('cMsg').textContent='Dati ricaricati dal foglio.');
 $('cOffB').onclick=()=>confirmBox('Scollegare questo dispositivo? I dati restano nel Foglio Google.','Scollega',()=>{cloud=null;try{localStorage.removeItem(CKEY)}catch(e){}$('cMsg').textContent='';renderAll()});
 
+/* ===== Spese (scheda separata, non tocca i guadagni) ===== */
+const SCATS=[['iscrizione','Iscrizione torneo'],['viaggio','Viaggio'],['alloggio','Alloggio'],['vitto','Vitto'],['allenatore','Allenatore / lezioni ricevute'],['materiale','Libri e materiale'],['abbonamenti','Abbonamenti e software'],['altro','Altro']];
+const scatLab=c=>(SCATS.find(x=>x[0]===c)||[0,c||'Altro'])[1];
+$('sCat').innerHTML=SCATS.map(([k,l])=>'<option value="'+k+'">'+l+'</option>').join('');
+function canWriteS(){if(cloud&&serverV<3){alertBox('Lo script del Foglio Google non è ancora aggiornato alla versione con le spese. Per non mescolare spese e guadagni la spesa NON è stata salvata. Aggiorna lo script (Gestisci deployment, Nuova versione), poi in Collegamento premi "Ricarica dal foglio".');return false}return true}
+function remoteS(a,p){if(!cloud||serverV<3)return;remote(a,Object.assign({t:'spese'},p||{}))}
+let perS='anno';
+function renderSpese(){
+  const w=$('spWarn');w.innerHTML=cloud&&serverV&&serverV<3?'<div class="warnbox"><b>Script da aggiornare.</b> Le spese non possono ancora essere salvate nel Foglio Google. Aggiorna lo script (Gestisci deployment → Nuova versione), poi Collegamento → "Ricarica dal foglio".</div>':'';
+  $('tourList').innerHTML=[...new Set(data.filter(r=>r.type==='torneo').map(r=>r.desc).filter(Boolean))].map(x=>'<option value="'+esc(x)+'">').join('');
+  const v=$('spBody');
+  const years=[...new Set([...spese,...data].map(r=>r.date.slice(0,4)))].sort().reverse();
+  const PERS=[...PER,...years.map(y=>['y'+y,y])];
+  if(!PERS.some(x=>x[0]===perS))perS='anno';
+  const isY=/^y\d{4}$/.test(perS),st=startOf(perS);
+  const inP=r=>isY?r.date.startsWith(perS.slice(1)):st?r.date>=st:true;
+  const S=spese.filter(inP).sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0),G=data.filter(inP);
+  const totS=sum(S),totG=sum(G),bal=totG-totS;
+  if(!spese.length){v.innerHTML='<div class="empty" style="margin-top:12px"><p>Non ci sono ancora spese registrate. Apri "Aggiungi una spesa" qui sopra.</p></div>';return}
+  const byCat=SCATS.map(([k,l])=>({l,v:sum(S.filter(r=>(r.cat||'altro')===k)),n:S.filter(r=>(r.cat||'altro')===k).length})).filter(x=>x.n);
+  const max=Math.max(...byCat.map(x=>x.v),1);
+  const tours=[...new Set(S.map(r=>r.tour).filter(Boolean))].map(t=>{const sp=sum(S.filter(r=>r.tour===t)),gu=sum(data.filter(r=>r.type==='torneo'&&r.desc===t));return{t,sp,gu,net:gu-sp}}).sort((a,b)=>b.sp-a.sp);
+  v.innerHTML='<div class="yr">'+PERS.map(([k,l])=>'<button data-ps="'+k+'" aria-pressed="'+(k===perS)+'">'+l+'</button>').join('')+'</div>'+
+    '<div class="cards">'+
+      '<div class="card"><span>Spese · '+(isY?'anno '+perS.slice(1):PERS.find(x=>x[0]===perS)[1].toLowerCase())+'</span><b class="neg">'+eur(totS)+'</b><span>'+S.length+' spese</span></div>'+
+      '<div class="card"><span>Guadagni nello stesso periodo</span><b>'+eur(totG)+'</b><span>tornei e lezioni</span></div>'+
+      '<div class="card"><span>Bilancio (guadagni − spese)</span><b class="'+(bal>=0?'pos':'neg')+'">'+(bal<0?'−':'')+eur(Math.abs(bal))+'</b><span>'+(bal>=0?'in attivo':'in passivo')+'</span></div>'+
+    '</div>'+
+    (byCat.length?'<h3>Per categoria</h3><div class="bars">'+byCat.map(x=>'<div class="br" style="grid-template-columns:minmax(0,10em) minmax(0,1fr) 5.5em"><span>'+esc(x.l)+'</span><span class="t"><i style="width:'+(x.v/max*100).toFixed(1)+'%;background:#b3361d"></i></span><span class="num">'+eur(x.v)+'</span></div>').join('')+'</div>':'')+
+    (tours.length?'<h3>Tornei: premio e spese</h3><table class="cadt"><thead><tr><th>Torneo</th><th class="num">Premio</th><th class="num">Spese</th><th class="num">Netto</th></tr></thead><tbody>'+tours.map(x=>'<tr><td>'+esc(x.t)+'</td><td class="num">'+eur(x.gu)+'</td><td class="num">'+eur(x.sp)+'</td><td class="num '+(x.net>=0?'pos':'neg')+'">'+(x.net<0?'−':'')+eur(Math.abs(x.net))+'</td></tr>').join('')+'</tbody></table><p class="mut">Il premio è la somma dei guadagni registrati con lo stesso nome del torneo.</p>':'')+
+    '<h3>Elenco spese</h3>'+(S.length?'<div class="list">'+S.map(r=>'<div class="it"><span class="ic S">S</span><div><div>'+esc(scatLab(r.cat))+(r.tour?' · '+esc(r.tour):'')+'</div><div class="d">'+esc(fdate(r.date))+(r.desc?' · '+esc(r.desc):'')+'</div></div><span class="a neg">'+eur(r.amount)+'</span><div class="acts"><button data-sed="'+esc(r.id)+'">Modifica</button><button data-sdel="'+esc(r.id)+'">Elimina</button></div></div>').join('')+'</div>':'<p class="mut">Nessuna spesa in questo periodo.</p>');
+}
+function resetS(){$('sf').reset();$('sId').value='';$('sDate').value=ymd(new Date());$('sCat').value='iscrizione';$('sCancel').hidden=true;$('sGo').textContent='Salva spesa'}
+$('sCancel').onclick=()=>{resetS();$('sMsg').textContent=''};
+$('sf').addEventListener('submit',e=>{
+  e.preventDefault();
+  const amt=Number(String($('sAmt').value).replace(',','.'));
+  if(!$('sDate').value||!(amt>0)){$('sMsg').innerHTML='<span class="err">Controlla data e importo.</span>';return}
+  if(!canWriteS())return;
+  const r={id:$('sId').value||uid(),date:$('sDate').value,cat:$('sCat').value,desc:$('sDesc').value.trim(),tour:$('sTour').value.trim(),amount:Math.round(amt*100)/100};
+  const i=spese.findIndex(x=>x.id===r.id);
+  if(i>=0){spese[i]=r;remoteS('upd',{row:r})}else{spese.push(r);remoteS('add',{rows:[r]})}
+  saveS();renderSpese();
+  $('sMsg').innerHTML='<span class="ok">Spesa salvata: '+esc(scatLab(r.cat))+', '+eur(r.amount)+'.</span>';
+  resetS();
+});
+
 /* navigazione ed eventi */
-const VIEWS=['guadagni','aggiungi','elenco','collega'];
+const VIEWS=['guadagni','aggiungi','elenco','spese','collega'];
 function go(v){if(!VIEWS.includes(v))v='guadagni';VIEWS.forEach(x=>$('v-'+x).hidden=x!==v);document.querySelectorAll('#nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v));if(location.hash!=='#'+v)history.replaceState(null,'','#'+v);window.scrollTo(0,0)}
-function renderAll(){renderHeader();renderGuadagni();renderElenco();drawSync();showCloud()}
+function renderAll(){renderHeader();renderGuadagni();renderElenco();renderSpese();drawSync();showCloud()}
 $('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.v)});
 document.addEventListener('click',e=>{
   const t=e.target;
   const g=t.closest('[data-go]');if(g){e.preventDefault();if(g.dataset.go==='elenco'&&data.some(r=>r.type==='torneo'&&!r.cad)){flt='nocad';renderElenco()}go(g.dataset.go);return}
   const pp=t.closest('[data-p]');if(pp){per=pp.dataset.p;renderGuadagni();return}
   const f=t.closest('[data-f]');if(f){flt=f.dataset.f;renderElenco();return}
+  const ps=t.closest('[data-ps]');if(ps){perS=ps.dataset.ps;renderSpese();return}
+  const sd=t.closest('[data-sdel]');if(sd){const r=spese.find(x=>x.id===sd.dataset.sdel);if(r&&canWriteS())confirmBox('Eliminare la spesa "'+scatLab(r.cat)+'" del '+fdate(r.date)+' ('+eur(r.amount)+')?','Elimina',()=>{spese=spese.filter(x=>x.id!==r.id);saveS();remoteS('del',{ids:[r.id]});renderSpese()});return}
+  const se=t.closest('[data-sed]');if(se){const r=spese.find(x=>x.id===se.dataset.sed);if(!r)return;$('spBox').open=true;$('sId').value=r.id;$('sDate').value=r.date;$('sAmt').value=r.amount;$('sCat').value=r.cat||'altro';$('sTour').value=r.tour||'';$('sDesc').value=r.desc||'';$('sCancel').hidden=false;$('sGo').textContent='Salva modifica';$('sMsg').textContent='';$('spBox').scrollIntoView({behavior:'smooth'});return}
   const sc=t.closest('[data-setcad]');if(sc){const r=data.find(x=>x.id===sc.dataset.id);if(r){r.cad=sc.dataset.setcad;save();remote('upd',{row:r});renderAll()}return}
   const p=t.closest('[data-pay]');if(p){const r=data.find(x=>x.id===p.dataset.pay);if(r){r.paid=!r.paid;save();remote('upd',{row:r});renderAll()}return}
   const d=t.closest('[data-del]');if(d){const r=data.find(x=>x.id===d.dataset.del);if(r)confirmBox('Eliminare "'+(r.desc||r.type)+'" del '+fdate(r.date)+' ('+eur(r.amount)+')?','Elimina',()=>{data=data.filter(x=>x.id!==r.id);save();remote('del',{ids:[r.id]});renderAll()});return}
   const ed=t.closest('[data-ed]');if(ed){const r=data.find(x=>x.id===ed.dataset.ed);if(!r)return;go('aggiungi');setType(r.type);$('fId').value=r.id;$('fDate').value=r.date;$('fAmt').value=r.amount;$('fDesc').value=r.desc;$('fDet').value=r.detail;$('fPaid').checked=!!r.paid;setCad(r.cad||'');$('fCancel').hidden=false;$('fGo').textContent='Salva modifica';$('fMsg').textContent='';return}
 });
-resetForm();setType('torneo');renderAll();go((location.hash||'').slice(1));pull();
+resetForm();resetS();setType('torneo');renderAll();go((location.hash||'').slice(1));pull();
 /* aggiornamento automatico della pagina: se su GitHub c'è una versione nuova, la scarica e ricarica */
-const APPV='2026-12-13b';
+const APPV='2026-12-14a';
 function checkUpdate(){
   try{
     fetch(location.pathname,{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
