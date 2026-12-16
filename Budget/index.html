@@ -84,6 +84,7 @@ details summary{cursor:pointer;color:var(--testo2);font-size:13px;margin-top:8px
     <button data-s="budget">Budget</button>
     <button data-s="movimenti">Movimenti</button>
     <button data-s="daclass">Da classificare<span id="nDaClass"></span></button>
+    <button data-s="scacchi">Scacchi<span id="nSc"></span></button>
     <button data-s="ricorrenti">Ricorrenti</button>
     <button data-s="regole">Regole</button>
     <button data-s="importa">Importa</button>
@@ -141,6 +142,16 @@ details summary{cursor:pointer;color:var(--testo2);font-size:13px;margin-top:8px
     <div id="dcLista"></div>
   </section>
 
+  <section id="s-scacchi">
+    <div class="carta">
+      <h2>Scacchi: allineamento con il foglio Scacchi</h2>
+      <div class="piccolo">La categoria "Scacchi Leonardo" del budget è presa dal foglio Scacchi (scheda spese), riga per riga, così i totali coincidono. I pagamenti bancari collegati a una riga del foglio non vengono contati una seconda volta in altre categorie (alimentari, viaggi…).</div>
+      <div id="scRiep" style="margin-top:10px"></div>
+    </div>
+    <div id="scNonFoglio"></div>
+    <div class="carta tabella-scroll"><div class="riga" style="margin-bottom:8px"><select id="scFiltro"><option value="">Tutte le righe</option><option value="no">Senza movimento bancario</option><option value="diff">Importo diverso dalla banca</option></select></div><table id="scTab"></table></div>
+  </section>
+
   <section id="s-ricorrenti">
     <div class="carta">
       <h2>Spese ricorrenti</h2>
@@ -196,19 +207,32 @@ details summary{cursor:pointer;color:var(--testo2);font-size:13px;margin-top:8px
     <div class="riga" style="margin-top:14px;justify-content:flex-end"><button class="b2" value="annulla">Annulla</button><button class="b" value="ok" id="dlgOk">Salva</button></div>
   </form>
 </dialog>
+<dialog id="dlgSc">
+  <form method="dialog">
+    <h2>Collega ai movimenti bancari</h2>
+    <div class="desc" id="dlgScDesc"></div>
+    <div class="piccolo" style="margin:8px 0">Spunta i pagamenti che compongono questa riga del foglio Scacchi (dai 20 giorni prima ai 7 giorni dopo).</div>
+    <div id="dlgScLista" style="max-height:50vh;overflow:auto"></div>
+    <div id="dlgScSomma" style="margin-top:8px;font-weight:600"></div>
+    <div class="riga" style="margin-top:14px;justify-content:flex-end"><button class="b2" value="annulla">Annulla</button><button class="b" value="ok">Salva</button></div>
+  </form>
+</dialog>
 <div id="attesa"><div id="attesaTesto">Attendere…</div></div>
 <div id="tip"></div>
 
 <script>
 'use strict';
 // ====== Versioni ======
-const APPV = '2026-12-16.2';          // cambiare a ogni pubblicazione su GitHub
-const VERSIONE_MIN = 2;               // versione minima dello script (Code.gs) per poter scrivere
+const APPV = '2026-12-16.3';          // cambiare a ogni pubblicazione su GitHub
+const VERSIONE_MIN = 3;               // versione minima dello script (Code.gs) per poter scrivere
 const XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
 const LS_URL = 'budget_url', LS_CHIAVE = 'budget_chiave';
 
 // ====== Stato ======
 let MOV = [], REG = [], CAT = [], CONTI = [], IMPOST = {};
+let SC = [], scStato = '', COLL_INI = {}, EFF = [], NONSC = [];
+const CAT_SC = 'Scacchi Leonardo';
+const scOn = () => SC.length > 0;
 const datiDa = () => /^\d{4}-\d{2}$/.test(IMPOST.dati_completi_dal || '') ? IMPOST.dati_completi_dal : '';
 let versioneScript = null, scrittureBloccate = true, collegato = false;
 let regoleComp = [];
@@ -282,9 +306,12 @@ async function carica() {
     REG = (j.dati.regole || []).map(r => ({id: String(r.id), testo: String(r.testo || ''), categoria: String(r.categoria || ''), segno: String(r.segno || ''), creata: String(r.creata || '')}));
     CAT = (j.dati.budget || []).map(c => ({categoria: String(c.categoria), tipo: String(c.tipo || 'spesa'), budget: Number(c.budget) || 0, ordine: Number(c.ordine) || 0})).sort((a, b) => a.ordine - b.ordine);
     CONTI = (j.dati.conti || []).map(c => Object.assign({}, c, {id: String(c.id)}));
+    SC = (j.dati.scacchi || []).map(r => ({id: String(r.id), data: String(r.data || '').slice(0, 10), categoria: String(r.categoria || ''), descrizione: String(r.descrizione || ''), torneo: String(r.torneo || ''), importo: Math.round(numIt(r.importo) * 100) / 100})).filter(r => r.id && /^\d{4}-\d{2}-\d{2}$/.test(r.data));
+    scStato = j.scacchi_stato || ''; COLL_INI = j.collegamenti_iniziali || {};
     IMPOST = {}; (j.dati.impostazioni || []).forEach(r => { IMPOST[String(r.nome)] = String(r.valore == null ? '' : r.valore).slice(0, 7); });
     collegato = true;
     compilaRegole();
+    if (!scrittureBloccate && scOn()) await collegaScacchiAuto();
     if (scrittureBloccate) avviso('err', 'Scritture bloccate', `Lo script collegato è alla versione ${versioneScript}, la pagina richiede almeno la ${VERSIONE_MIN}. Puoi consultare i dati ma non modificarli. Aggiorna Code.gs nel Foglio Google (Gestisci deployment → matita ✎ → Nuova versione).`);
   } catch (e) {
     collegato = false;
@@ -296,7 +323,7 @@ function normMov(m) {
   return {id: String(m.id), data: String(m.data || '').slice(0, 10), conto: String(m.conto || ''), importo: Number(m.importo) || 0,
     negozio: String(m.negozio || ''), descrizione: String(m.descrizione || ''), categoria: String(m.categoria || ''),
     manuale: String(m.manuale || '') === '1' ? '1' : '', provvisorio: String(m.provvisorio || '') === '1' ? '1' : '',
-    paese: String(m.paese || ''), importato: String(m.importato || '')};
+    paese: String(m.paese || ''), importato: String(m.importato || ''), scacchi: String(m.scacchi || '')};
 }
 function avviso(tipo, titolo, testo) {
   const el = $('#avvisi');
@@ -564,7 +591,7 @@ async function confermaImport() {
 
 // ====== Periodi ======
 function mesiDati() {
-  const s = new Set(MOV.map(m => m.data.slice(0, 7)).filter(Boolean));
+  const s = new Set(EFF.map(m => m.data.slice(0, 7)).filter(Boolean));
   return [...s].sort();
 }
 function meseCorr() { return oggiISO().slice(0, 7); }
@@ -617,7 +644,7 @@ function copertura() {
 function medieMensili() {
   const cop = copertura(); const med = {};
   if (!cop) return {cop: null, med};
-  MOV.forEach(m => { const ym = m.data.slice(0, 7); if (ym < cop.da || ym > cop.a) return; const t = tipoCat(m.categoria); if (t !== 'spesa' && t !== 'entrata') return; med[m.categoria] = (med[m.categoria] || 0) + (t === 'spesa' ? -m.importo : m.importo); });
+  EFF.forEach(m => { const ym = m.data.slice(0, 7); if (ym < cop.da || ym > cop.a) return; const t = tipoCat(m.categoria); if (t !== 'spesa' && t !== 'entrata') return; med[m.categoria] = (med[m.categoria] || 0) + (t === 'spesa' ? -m.importo : m.importo); });
   for (const k in med) med[k] /= cop.n;
   return {cop, med};
 }
@@ -634,7 +661,8 @@ function opzioniCat(sel, extra) {
 }
 function render() {
   $('#vPagina').textContent = APPV; $('#vMin').textContent = VERSIONE_MIN;
-  const nDa = MOV.filter(m => !m.categoria).length;
+  aggiornaEff();
+  const nDa = EFF.filter(m => !m.categoria).length;
   $('#nDaClass').innerHTML = nDa ? `<span class="badge">${nDa}</span>` : '';
   riempiPeriodi($('#perRiep'), datiDa() && datiDa() <= meseCorr() ? 'compl' : 'a' + meseCorr().slice(0, 4));
   riempiPeriodi($('#fPer'), 'tot');
@@ -644,9 +672,9 @@ function render() {
   const ac = $('#andCat').value;
   $('#andCat').innerHTML = '<option value="">Tutte le spese</option>' + CAT.filter(c => c.tipo === 'spesa').map(c => `<option>${esc(c.categoria)}</option>`).join('');
   $('#andCat').value = ac;
-  renderRiepilogo(); renderBudget(); renderMovimenti(); renderDaClass(); renderRicorrenti(); renderRegole(); renderStorico();
+  renderRiepilogo(); renderBudget(); renderMovimenti(); renderDaClass(); renderRicorrenti(); renderRegole(); renderStorico(); renderScacchi();
   const scr = !scrittureBloccate && collegato;
-  document.querySelectorAll('#budSalva,#rSalva,#impConferma,#aggCat,#datiDaSalva').forEach(b => b.disabled = !scr);
+  document.querySelectorAll('#budSalva,#rSalva,#impConferma,#aggCat,#datiDaSalva,.scBtn').forEach(b => b.disabled = !scr);
 }
 function sommaPer(lista) {
   const s = {};
@@ -655,7 +683,7 @@ function sommaPer(lista) {
 }
 function renderRiepilogo() {
   const p = perDi($('#perRiep'));
-  const lista = MOV.filter(m => inPer(m, p));
+  const lista = EFF.filter(m => inPer(m, p));
   const nm = nMesi(p.da, p.a);
   const cop = CONTI.map(c => { const d = MOV.filter(m => m.conto === c.id).map(m => m.data).sort(); return d.length ? `${c.nome} dal ${d[0].split('-').reverse().join('/')} al ${d[d.length - 1].split('-').reverse().join('/')}` : ''; }).filter(Boolean).join(' · ');
   const inc = datiDa() && p.da < datiDa() ? `⚠ Fino a ${meseNome(meseAdd(datiDa(), -1))} i dati sono incompleti (manca un conto chiuso): spese ed entrate di quei mesi sono sottostimate. ` : '';
@@ -707,7 +735,7 @@ function renderAndamento(p) {
   if (a < da) a = da;
   const mesi = []; for (let m = da; m <= a; m = meseAdd(m, 1)) mesi.push(m);
   const val = {}; mesi.forEach(m => val[m] = 0);
-  MOV.forEach(m => { const ym = m.data.slice(0, 7); if (!(ym in val)) return; if (cat ? m.categoria !== cat : tipoCat(m.categoria) !== 'spesa') return; val[ym] -= m.importo; });
+  EFF.forEach(m => { const ym = m.data.slice(0, 7); if (!(ym in val)) return; if (cat ? m.categoria !== cat : tipoCat(m.categoria) !== 'spesa') return; val[ym] -= m.importo; });
   const bud = cat ? (CAT.find(c => c.categoria === cat) || {}).budget || 0 : CAT.filter(c => c.tipo === 'spesa').reduce((s, c) => s + c.budget, 0);
   const W = Math.max(320, mesi.length * 46), H = 200, ml = 54, mb = 24, mt = 10;
   const vmax = Math.max(1, bud, ...mesi.map(m => val[m]));
@@ -740,8 +768,8 @@ function renderBudget() {
   const opz = [...new Set([meseCorr(), ...mesi])].sort().reverse();
   sel.innerHTML = opz.map(m => `<option value="${m}">${meseNome(m)}</option>`).join(''); sel.value = opz.includes(v) ? v : opz[0];
   const ym = sel.value;
-  const speso = {}; MOV.forEach(m => { if (m.data.slice(0, 7) === ym) speso[m.categoria] = (speso[m.categoria] || 0) + m.importo; });
-  const uso = {}; MOV.forEach(m => uso[m.categoria] = (uso[m.categoria] || 0) + 1);
+  const speso = {}; EFF.forEach(m => { if (m.data.slice(0, 7) === ym) speso[m.categoria] = (speso[m.categoria] || 0) + m.importo; });
+  const uso = {}; MOV.concat(EFF).forEach(m => uso[m.categoria] = (uso[m.categoria] || 0) + 1);
   let h = `<tr><th>Categoria</th><th>Tipo</th><th class="n">Media/mese</th><th class="n">Budget/mese</th><th class="n">${meseNome(ym)}</th><th class="n">Residuo</th><th class="n">%</th><th></th></tr>`;
   CAT.forEach((c, i) => {
     const sp = c.tipo === 'spesa' ? -(speso[c.categoria] || 0) : (speso[c.categoria] || 0);
@@ -781,7 +809,7 @@ async function salvaBudget() {
 // ----- Movimenti -----
 function filtrati() {
   const p = perDi($('#fPer')), cat = $('#fCat').value, tipo = $('#fTipo').value, q = compatto($('#fTesto').value);
-  return MOV.filter(m => inPer(m, p) &&
+  return EFF.filter(m => inPer(m, p) &&
     (!cat || (cat === '__da' ? !m.categoria : m.categoria === cat)) &&
     (!tipo || (tipo === 'prov' ? m.provvisorio === '1' : tipoCat(m.categoria) === tipo)) &&
     (!q || compatto(m.negozio + ' ' + m.descrizione + ' ' + m.categoria).includes(q))
@@ -796,15 +824,16 @@ function renderMovimenti() {
     <tr><td style="white-space:nowrap">${esc(m.data.slice(8, 10) + '/' + m.data.slice(5, 7) + '/' + m.data.slice(2, 4))}${m.provvisorio === '1' ? '<br><span class="pill prov" title="Non ancora contabilizzato">provv.</span>' : ''}</td>
     <td>${esc(m.negozio)}${m.paese && !/^(ITA|IT)$/.test(m.paese) ? ` <span class="pill">${esc(m.paese)}</span>` : ''}<div class="desc">${esc(m.descrizione)}</div></td>
     <td class="n ${m.importo > 0 ? 'pos' : 'neg'}">${f2(m.importo)}</td>
-    <td><button class="b2 movCat" data-id="${esc(m.id)}" style="text-align:left">${m.categoria ? esc(m.categoria) : '<span class="st-grave">da classificare</span>'}${m.manuale === '1' ? ' ✎' : ''}</button></td></tr>`).join('');
+    <td>${m.fonte === 'scacchi' ? `<span class="pill" title="Riga del foglio Scacchi">${esc(CAT_SC)} · foglio Scacchi</span>` : `<button class="b2 movCat" data-id="${esc(m.id)}" style="text-align:left">${m.categoria ? esc(m.categoria) : '<span class="st-grave">da classificare</span>'}${m.manuale === '1' ? ' ✎' : ''}</button>`}</td></tr>`).join('');
   $('#altri').style.display = l.length > movLimite ? '' : 'none';
   document.querySelectorAll('.movCat').forEach(b => b.onclick = () => apriClassifica([MOV.find(m => m.id === b.dataset.id)]));
 }
 function esportaCSV() {
   const l = filtrati().slice().sort((a, b) => a.data.localeCompare(b.data));
-  const nomeConto = id => (CONTI.find(c => c.id === id) || {}).nome || id;
+  const nomeConto = id => id === 'SC' ? 'Foglio Scacchi' : (CONTI.find(c => c.id === id) || {}).nome || id;
   const q = s => '"' + String(s).replace(/"/g, '""') + '"';
   const righe = [['data', 'conto', 'importo', 'categoria', 'tipo', 'negozio', 'descrizione', 'provvisorio', 'paese', 'id'].join(';')];
+  if (scOn()) MOV.filter(m => m.scacchi).forEach(m => righe.push([m.data, q(nomeConto(m.conto)), String(m.importo).replace('.', ','), q('Scacchi (già nel foglio Scacchi)'), 'escluso', q(m.negozio), q(m.descrizione), m.provvisorio === '1' ? 'si' : 'no', m.paese, m.id].join(';')));
   l.forEach(m => righe.push([m.data, q(nomeConto(m.conto)), String(m.importo).replace('.', ','), q(m.categoria || 'da classificare'), tipoCat(m.categoria), q(m.negozio), q(m.descrizione), m.provvisorio === '1' ? 'si' : 'no', m.paese, m.id].join(';')));
   const blob = new Blob(['﻿' + righe.join('\r\n')], {type: 'text/csv;charset=utf-8'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'budget_movimenti_' + oggiISO() + '.csv'; a.click();
@@ -873,7 +902,7 @@ function ricalcola() {
 // ----- Da classificare -----
 function chiaveGruppo(m) { return (m.importo < 0 ? 'U' : 'E') + compatto(testoSuggerito(m.negozio)).slice(0, 18); }
 function renderDaClass() {
-  const l = MOV.filter(m => !m.categoria);
+  const l = EFF.filter(m => !m.categoria);
   const gr = {};
   l.forEach(m => { const k = chiaveGruppo(m); (gr[k] || (gr[k] = [])).push(m); });
   const G = Object.values(gr).sort((a, b) => Math.abs(b.reduce((s, m) => s + m.importo, 0)) - Math.abs(a.reduce((s, m) => s + m.importo, 0)));
@@ -888,7 +917,7 @@ function renderRicorrenti() {
   const inclVar = $('#ricVar').checked;
   const fine = mesiDati().slice(-1)[0] || meseCorr(), inizio = meseAdd(fine, -11);
   const gr = {};
-  MOV.forEach(m => {
+  EFF.forEach(m => {
     const ym = m.data.slice(0, 7); if (ym < inizio || ym > fine) return;
     if (tipoCat(m.categoria) !== 'spesa' || m.importo >= 0) return;
     if (!inclVar && ['Alimentari', 'Igiene e casa', 'Contanti'].includes(m.categoria)) return;
@@ -941,6 +970,94 @@ function renderStorico() {
     CONTI.map(c => `<tr><td>${esc(c.nome)}</td><td>${esc(c.formato)}</td><td>${esc(c.ultimo_import || '—')}</td><td class="n">${esc(c.righe_file ?? '')}</td><td class="n">${esc(c.nuove ?? '')}</td><td class="n">${esc(c.doppioni ?? '')}</td><td>${esc(c.periodo || '')}</td><td class="n">${MOV.filter(m => m.conto === c.id).length}</td></tr>`).join('') + '</table>' : '<div class="piccolo">—</div>';
 }
 
+// ====== Scacchi: il foglio Scacchi è la fonte della categoria ======
+function aggiornaEff() {
+  if (!scOn()) { EFF = MOV; NONSC = []; return; }
+  const ids = new Set(SC.map(r => r.id));
+  EFF = MOV.filter(m => !(m.scacchi && ids.has(m.scacchi)) && m.categoria !== CAT_SC).concat(SC.map(r => ({
+    id: 'S:' + r.id, data: r.data, conto: 'SC', importo: -r.importo, negozio: r.descrizione,
+    descrizione: 'Foglio Scacchi · ' + r.categoria + (r.torneo ? ' · ' + r.torneo : ''), categoria: CAT_SC,
+    manuale: '', provvisorio: '', paese: '', importato: '', scacchi: '', fonte: 'scacchi'})));
+  NONSC = MOV.filter(m => !(m.scacchi && ids.has(m.scacchi)) && m.categoria === CAT_SC);
+}
+function collegatiA(id) { return MOV.filter(m => m.scacchi === id); }
+async function collegaScacchiAuto() {
+  const ids = new Set(SC.map(r => r.id));
+  const upd = [];
+  MOV.forEach(m => { if (m.scacchi && !ids.has(m.scacchi)) { m.scacchi = ''; upd.push({id: m.id, scacchi: ''}); } });
+  const usati = new Set(MOV.filter(m => m.scacchi).map(m => m.id));
+  const giaColl = new Set(MOV.filter(m => m.scacchi).map(m => m.scacchi));
+  for (const scId in COLL_INI) {
+    if (!ids.has(scId) || giaColl.has(scId)) continue;
+    const ms = COLL_INI[scId].map(id => MOV.find(m => m.id === id));
+    if (ms.some(m => !m || usati.has(m.id))) continue;
+    ms.forEach(m => { m.scacchi = scId; usati.add(m.id); upd.push({id: m.id, scacchi: scId}); });
+    giaColl.add(scId);
+  }
+  SC.filter(r => !giaColl.has(r.id)).sort((a, b) => b.importo - a.importo).forEach(r => {
+    const c = MOV.filter(m => !usati.has(m.id) && m.importo < 0 && Math.abs(-m.importo - r.importo) < 0.005 && giorni(m.data, r.data) <= 10)
+      .sort((a, b) => (a.categoria !== CAT_SC) - (b.categoria !== CAT_SC) || giorni(a.data, r.data) - giorni(b.data, r.data));
+    if (c.length) { c[0].scacchi = r.id; usati.add(c[0].id); giaColl.add(r.id); upd.push({id: c[0].id, scacchi: r.id}); }
+  });
+  if (upd.length) { try { await aChunk('upd', 'movimenti', upd); } catch (e) { avviso('err', 'Collegamento al foglio Scacchi non salvato', e.message); } }
+}
+function renderScacchi() {
+  const nonOk = scStato && scStato !== 'ok';
+  if (!scOn()) {
+    $('#nSc').innerHTML = nonOk ? '<span class="badge">!</span>' : '';
+    $('#scRiep').innerHTML = `<div class="msg att"><b>Foglio Scacchi non ancora collegato</b>${scStato === 'da_autorizzare'
+      ? 'Apri il Foglio Google "Budget familiare", scheda <b style="display:inline">scacchi</b>, clicca sulla cella A1 e premi "Consenti accesso". Poi ricarica questa pagina.'
+      : 'Il collegamento si crea alla prima lettura: ricarica la pagina tra qualche secondo.'} Finché non è collegato, la categoria Scacchi usa i movimenti bancari.</div>`;
+    $('#scTab').innerHTML = ''; $('#scNonFoglio').innerHTML = ''; return;
+  }
+  const anno = meseCorr().slice(0, 4);
+  const tot = SC.reduce((s, r) => s + r.importo, 0), totA = SC.filter(r => r.data.startsWith(anno)).reduce((s, r) => s + r.importo, 0);
+  const coll = SC.filter(r => collegatiA(r.id).length), senza = SC.filter(r => !collegatiA(r.id).length);
+  const diff = coll.filter(r => Math.abs(-collegatiA(r.id).reduce((s, m) => s + m.importo, 0) - r.importo) >= 0.01);
+  $('#nSc').innerHTML = NONSC.length ? `<span class="badge">${NONSC.length}</span>` : '';
+  $('#scRiep').innerHTML = `<div class="tiles" style="margin:0">
+    <div class="tile"><div class="et">Foglio Scacchi, ${anno}</div><div class="val">${f2(totA)}</div><div class="piccolo">${SC.length} righe in tutto, ${f2(tot)}</div></div>
+    <div class="tile"><div class="et">Collegate a movimenti bancari</div><div class="val">${coll.length}</div><div class="piccolo">${diff.length ? '⚠ ' + diff.length + ' con importo diverso' : '✓ importi uguali alla banca'}</div></div>
+    <div class="tile"><div class="et">Senza movimento bancario</div><div class="val">${senza.length}</div><div class="piccolo">${f2(senza.reduce((s, r) => s + r.importo, 0))}: contanti, altro conto o non ancora negli estratti</div></div></div>`;
+  $('#scNonFoglio').innerHTML = NONSC.length ? `<div class="carta"><div class="msg att" style="margin:0 0 8px"><b>⚠ ${NONSC.length} movimenti bancari di scacchi non sono nel foglio Scacchi (${f2(NONSC.reduce((s, m) => s + m.importo, 0))})</b>Non sono contati, perché la categoria Scacchi viene solo dal foglio. Se sono spese di scacchi aggiungile nella pagina Scacchi; altrimenti cambia la loro categoria.</div><table>` +
+    NONSC.map(m => `<tr><td style="white-space:nowrap">${esc(m.data)}</td><td>${esc(m.negozio)}<div class="desc">${esc(m.descrizione)}</div></td><td class="n">${f2(m.importo)}</td><td><button class="b2 movCat" data-id="${esc(m.id)}">${esc(m.categoria)}</button></td></tr>`).join('') + '</table></div>' : '';
+  document.querySelectorAll('#scNonFoglio .movCat').forEach(b => b.onclick = () => apriClassifica([MOV.find(m => m.id === b.dataset.id)]));
+  const f = $('#scFiltro').value;
+  const righe = SC.filter(r => !f || (f === 'no' ? !collegatiA(r.id).length : diff.includes(r))).sort((a, b) => b.data.localeCompare(a.data));
+  $('#scTab').innerHTML = `<tr><th>Data</th><th>Riga del foglio Scacchi</th><th class="n">Foglio</th><th class="n">Banca</th><th>Pagamenti collegati</th><th></th></tr>` + righe.map(r => {
+    const ms = collegatiA(r.id), b = -ms.reduce((s, m) => s + m.importo, 0), d = ms.length && Math.abs(b - r.importo) >= 0.01;
+    return `<tr><td style="white-space:nowrap">${esc(r.data)}</td><td>${esc(r.descrizione)}<div class="desc">${esc(r.categoria)}${r.torneo ? ' · ' + esc(r.torneo) : ''}</div></td>
+      <td class="n">${f2(r.importo)}</td><td class="n">${ms.length ? f2(b) + (d ? ' ⚠' : ' ✓') : '—'}</td>
+      <td class="desc">${ms.length ? ms.map(m => esc(m.data.slice(5) + ' ' + m.negozio.slice(0, 28))).join('<br>') : 'nessuno'}</td>
+      <td><button class="b2 scBtn" data-id="${esc(r.id)}">${ms.length ? 'Modifica' : 'Collega'}</button></td></tr>`;
+  }).join('');
+  document.querySelectorAll('.scBtn').forEach(b => { b.disabled = scrittureBloccate; b.onclick = () => apriCollegaSc(b.dataset.id); });
+}
+let dlgScRiga = null;
+function apriCollegaSc(id) {
+  const r = SC.find(x => x.id === id); if (!r) return;
+  dlgScRiga = r;
+  $('#dlgScDesc').textContent = `${r.data} · ${r.descrizione} · ${f2(r.importo)}`;
+  const da = addGiorni(r.data, -20), a = addGiorni(r.data, 7);
+  const cand = MOV.filter(m => m.importo < 0 && ((m.data >= da && m.data <= a && (!m.scacchi || m.scacchi === id)) || m.scacchi === id))
+    .sort((x, y) => (y.scacchi === id) - (x.scacchi === id) || x.data.localeCompare(y.data));
+  $('#dlgScLista').innerHTML = cand.length ? cand.map(m => `<label style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--linea)"><input type="checkbox" value="${esc(m.id)}" data-imp="${-m.importo}" ${m.scacchi === id ? 'checked' : ''}>
+    <span style="flex:1">${esc(m.data)} · ${esc(m.negozio)} <span class="desc">${esc(m.categoria || 'da classificare')}${m.paese ? ' · ' + esc(m.paese) : ''}</span></span><span class="n">${f2(-m.importo)}</span></label>`).join('') : '<div class="piccolo">Nessun pagamento libero in quel periodo.</div>';
+  const somma = () => { const s = [...document.querySelectorAll('#dlgScLista input:checked')].reduce((t, i) => t + Number(i.dataset.imp), 0); const d = Math.round((s - r.importo) * 100) / 100; $('#dlgScSomma').textContent = `Selezionati ${f2(s)} su ${f2(r.importo)}${d ? ' · differenza ' + f2(d) : ' ✓'}`; };
+  document.querySelectorAll('#dlgScLista input').forEach(i => i.onchange = somma); somma();
+  $('#dlgSc').showModal();
+}
+async function salvaCollegaSc() {
+  const r = dlgScRiga; if (!r) return;
+  const sel = new Set([...document.querySelectorAll('#dlgScLista input:checked')].map(i => i.value));
+  const upd = [];
+  MOV.forEach(m => { if (m.scacchi === r.id && !sel.has(m.id)) { m.scacchi = ''; upd.push({id: m.id, scacchi: ''}); } else if (sel.has(m.id) && m.scacchi !== r.id) { m.scacchi = r.id; upd.push({id: m.id, scacchi: r.id}); } });
+  if (!upd.length) return;
+  attesa('Salvataggio…');
+  try { await aChunk('upd', 'movimenti', upd); attesa(false); render(); avviso('ok', 'Collegamento salvato', `${upd.length} movimenti aggiornati.`); }
+  catch (e) { attesa(false); await carica(); avviso('err', 'Salvataggio non riuscito', e.message); }
+}
+
 // ====== Eventi ======
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => mostra(b.dataset.s));
 $('#perRiep').onchange = renderRiepilogo;
@@ -964,6 +1081,8 @@ $('#aggCat').onclick = () => {
   $('#nuovaCat').value = ''; renderBudget(); avviso('att', 'Categoria aggiunta', 'Premi "Salva budget e categorie" per scriverla nel foglio.');
 };
 $('#ricVar').onchange = renderRicorrenti;
+$('#scFiltro').onchange = renderScacchi;
+$('#dlgSc').addEventListener('close', () => { if ($('#dlgSc').returnValue === 'ok') salvaCollegaSc(); });
 $('#rFiltro').oninput = renderRegole;
 $('#rNuova').onclick = () => { REG.unshift({id: 'R' + Date.now().toString(36), testo: '', categoria: (CAT[0] || {}).categoria || '', segno: '', creata: oggiISO()}); $('#rFiltro').value = ''; renderRegole(); };
 $('#rSalva').onclick = salvaRegole;
