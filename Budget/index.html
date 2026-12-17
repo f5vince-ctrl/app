@@ -128,6 +128,7 @@ details summary{cursor:pointer;color:var(--testo2);font-size:13px;margin-top:8px
         <select id="fCat"></select><select id="fPer"></select>
         <select id="fTipo"><option value="">Tutti i tipi</option><option value="spesa">Spese</option><option value="entrata">Entrate</option><option value="escluso">Esclusi</option><option value="prov">Solo provvisori</option></select>
         <button class="b2" id="esporta">Esporta CSV</button>
+        <button class="b" id="ctNuovo">+ Movimento in contanti</button>
       </div>
       <div class="piccolo" id="fSomma" style="margin-top:8px"></div>
     </div>
@@ -150,6 +151,13 @@ details summary{cursor:pointer;color:var(--testo2);font-size:13px;margin-top:8px
     </div>
     <div id="scNonFoglio"></div>
     <div class="carta tabella-scroll"><div class="riga" style="margin-bottom:8px"><select id="scFiltro"><option value="">Tutte le righe</option><option value="no">Senza movimento bancario</option><option value="diff">Importo diverso dalla banca</option></select></div><table id="scTab"></table></div>
+    <div class="carta">
+      <h2>Premi e guadagni (scheda guadagni)</h2>
+      <div class="piccolo">La categoria "Premi scacchi" è presa dalla scheda guadagni del foglio Scacchi (righe con incassato diverso da "no"). I bonifici dei premi vengono collegati alla riga e non contati due volte; i premi senza bonifico contano come entrate in contanti.</div>
+      <div id="prRiep" style="margin-top:10px"></div>
+    </div>
+    <div id="prNonFoglio"></div>
+    <div class="carta tabella-scroll"><table id="prTab"></table></div>
   </section>
 
   <section id="s-ricorrenti">
@@ -211,10 +219,24 @@ details summary{cursor:pointer;color:var(--testo2);font-size:13px;margin-top:8px
   <form method="dialog">
     <h2>Collega ai movimenti bancari</h2>
     <div class="desc" id="dlgScDesc"></div>
-    <div class="piccolo" style="margin:8px 0">Spunta i pagamenti che compongono questa riga del foglio Scacchi (dai 20 giorni prima ai 7 giorni dopo).</div>
+    <div class="piccolo" style="margin:8px 0" id="dlgScAiuto"></div>
+    <label id="dlgScContL" style="display:block;margin:0 0 8px"><input type="checkbox" id="dlgScCont"> <b>pagato in contanti</b> (viene tolto dalla categoria Contanti)</label>
     <div id="dlgScLista" style="max-height:50vh;overflow:auto"></div>
     <div id="dlgScSomma" style="margin-top:8px;font-weight:600"></div>
     <div class="riga" style="margin-top:14px;justify-content:flex-end"><button class="b2" value="annulla">Annulla</button><button class="b" value="ok">Salva</button></div>
+  </form>
+</dialog>
+<dialog id="dlgCt">
+  <form method="dialog">
+    <h2 id="dlgCtTitolo">Movimento in contanti</h2>
+    <div class="piccolo" style="margin-bottom:8px">Per spese o entrate pagate in contanti. Le spese vengono tolte dalla categoria Contanti (fino a quanto prelevato al bancomat), così non si contano due volte. Le spese di scacchi scrivile nel foglio Scacchi.</div>
+    <label class="cmp">Data</label><input type="date" id="ctData" class="w100">
+    <label class="cmp">Tipo</label><select id="ctTipo" class="w100"><option value="spesa">Spesa (uscita)</option><option value="entrata">Entrata</option></select>
+    <label class="cmp">Importo €</label><input type="number" id="ctImporto" class="w100" min="0" step="0.01" inputmode="decimal">
+    <label class="cmp">Descrizione</label><input id="ctDesc" class="w100" maxlength="120">
+    <label class="cmp">Categoria</label><select id="ctCat" class="w100"></select>
+    <div class="piccolo" id="ctErr" style="margin-top:6px"></div>
+    <div class="riga" style="margin-top:14px;justify-content:flex-end"><button class="b2" value="elimina" id="ctElimina">Elimina</button><button class="b2" value="annulla">Annulla</button><button class="b" value="ok">Salva</button></div>
   </form>
 </dialog>
 <div id="attesa"><div id="attesaTesto">Attendere…</div></div>
@@ -223,16 +245,19 @@ details summary{cursor:pointer;color:var(--testo2);font-size:13px;margin-top:8px
 <script>
 'use strict';
 // ====== Versioni ======
-const APPV = '2026-12-16.3';          // cambiare a ogni pubblicazione su GitHub
-const VERSIONE_MIN = 3;               // versione minima dello script (Code.gs) per poter scrivere
+const APPV = '2026-12-16.5';          // cambiare a ogni pubblicazione su GitHub
+const VERSIONE_MIN = 4;               // versione minima dello script (Code.gs) per poter scrivere
 const XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
 const LS_URL = 'budget_url', LS_CHIAVE = 'budget_chiave';
 
 // ====== Stato ======
 let MOV = [], REG = [], CAT = [], CONTI = [], IMPOST = {};
 let SC = [], scStato = '', COLL_INI = {}, EFF = [], NONSC = [];
-const CAT_SC = 'Scacchi Leonardo';
+let PR = [], prStato = '', NONPR = [], CT = [];
+const CAT_SC = 'Scacchi Leonardo', CAT_PR = 'Premi scacchi', CAT_CONT = 'Contanti';
 const scOn = () => SC.length > 0;
+const prOn = () => PR.length > 0;
+const chiavePr = id => 'G:' + id;
 const datiDa = () => /^\d{4}-\d{2}$/.test(IMPOST.dati_completi_dal || '') ? IMPOST.dati_completi_dal : '';
 let versioneScript = null, scrittureBloccate = true, collegato = false;
 let regoleComp = [];
@@ -308,10 +333,15 @@ async function carica() {
     CONTI = (j.dati.conti || []).map(c => Object.assign({}, c, {id: String(c.id)}));
     SC = (j.dati.scacchi || []).map(r => ({id: String(r.id), data: String(r.data || '').slice(0, 10), categoria: String(r.categoria || ''), descrizione: String(r.descrizione || ''), torneo: String(r.torneo || ''), importo: Math.round(numIt(r.importo) * 100) / 100})).filter(r => r.id && /^\d{4}-\d{2}-\d{2}$/.test(r.data));
     scStato = j.scacchi_stato || ''; COLL_INI = j.collegamenti_iniziali || {};
+    PR = (j.dati.premi || []).map(r => ({id: String(r.id), data: String(r.data || '').slice(0, 10), tipo: String(r.tipo || ''), descrizione: String(r.descrizione || ''), dettaglio: String(r.dettaglio || ''), importo: Math.round(numIt(r.importo) * 100) / 100, incassato: String(r.incassato || '')}))
+      .filter(r => r.id && /^\d{4}-\d{2}-\d{2}$/.test(r.data) && r.importo && !/^no$/i.test(r.incassato.trim()));
+    prStato = j.premi_stato || '';
+    CT = (j.dati.contanti || []).map(r => ({id: String(r.id), data: String(r.data || '').slice(0, 10), importo: Number(r.importo) || 0, descrizione: String(r.descrizione || ''), categoria: String(r.categoria || ''), rif: String(r.rif || '')})).filter(r => r.id && r.data);
     IMPOST = {}; (j.dati.impostazioni || []).forEach(r => { IMPOST[String(r.nome)] = String(r.valore == null ? '' : r.valore).slice(0, 7); });
     collegato = true;
     compilaRegole();
     if (!scrittureBloccate && scOn()) await collegaScacchiAuto();
+    if (!scrittureBloccate && prOn()) await collegaPremiAuto();
     if (scrittureBloccate) avviso('err', 'Scritture bloccate', `Lo script collegato è alla versione ${versioneScript}, la pagina richiede almeno la ${VERSIONE_MIN}. Puoi consultare i dati ma non modificarli. Aggiorna Code.gs nel Foglio Google (Gestisci deployment → matita ✎ → Nuova versione).`);
   } catch (e) {
     collegato = false;
@@ -824,16 +854,53 @@ function renderMovimenti() {
     <tr><td style="white-space:nowrap">${esc(m.data.slice(8, 10) + '/' + m.data.slice(5, 7) + '/' + m.data.slice(2, 4))}${m.provvisorio === '1' ? '<br><span class="pill prov" title="Non ancora contabilizzato">provv.</span>' : ''}</td>
     <td>${esc(m.negozio)}${m.paese && !/^(ITA|IT)$/.test(m.paese) ? ` <span class="pill">${esc(m.paese)}</span>` : ''}<div class="desc">${esc(m.descrizione)}</div></td>
     <td class="n ${m.importo > 0 ? 'pos' : 'neg'}">${f2(m.importo)}</td>
-    <td>${m.fonte === 'scacchi' ? `<span class="pill" title="Riga del foglio Scacchi">${esc(CAT_SC)} · foglio Scacchi</span>` : `<button class="b2 movCat" data-id="${esc(m.id)}" style="text-align:left">${m.categoria ? esc(m.categoria) : '<span class="st-grave">da classificare</span>'}${m.manuale === '1' ? ' ✎' : ''}</button>`}</td></tr>`).join('');
+    <td>${m.fonte === 'scacchi' ? `<span class="pill" title="Riga del foglio Scacchi">${esc(CAT_SC)} · foglio Scacchi</span>`
+      : m.fonte === 'premi' ? `<span class="pill" title="Riga della scheda guadagni">${esc(CAT_PR)} · foglio Scacchi</span>`
+      : m.fonte === 'rettifica' ? `<span class="pill">${esc(CAT_CONT)} · rettifica</span>`
+      : m.fonte === 'contanti' ? `<button class="b2 movCt" data-id="${esc(m.ctId)}" style="text-align:left">${esc(m.categoria)} · contanti ✎</button>` : `<button class="b2 movCat" data-id="${esc(m.id)}" style="text-align:left">${m.categoria ? esc(m.categoria) : '<span class="st-grave">da classificare</span>'}${m.manuale === '1' ? ' ✎' : ''}</button>`}</td></tr>`).join('');
   $('#altri').style.display = l.length > movLimite ? '' : 'none';
   document.querySelectorAll('.movCat').forEach(b => b.onclick = () => apriClassifica([MOV.find(m => m.id === b.dataset.id)]));
+  document.querySelectorAll('.movCt').forEach(b => { b.disabled = scrittureBloccate; b.onclick = () => apriCt(b.dataset.id); });
+  $('#ctNuovo').disabled = scrittureBloccate;
+}
+// ----- Movimenti in contanti -----
+let ctModifica = null;
+function apriCt(id) {
+  const c = id ? CT.find(x => x.id === id) : null; ctModifica = c;
+  $('#dlgCtTitolo').textContent = c ? 'Modifica movimento in contanti' : 'Nuovo movimento in contanti';
+  $('#ctCat').innerHTML = opzioniCat(null, '<option value="">— scegli —</option>');
+  $('#ctData').value = c ? c.data : oggiISO();
+  $('#ctTipo').value = c && c.importo > 0 ? 'entrata' : 'spesa';
+  $('#ctImporto').value = c ? Math.abs(c.importo) : '';
+  $('#ctDesc').value = c ? c.descrizione : '';
+  $('#ctCat').value = c ? c.categoria : '';
+  $('#ctElimina').style.display = c ? '' : 'none';
+  $('#ctErr').textContent = '';
+  $('#dlgCt').showModal();
+}
+async function salvaCt(azione) {
+  const c = ctModifica;
+  try {
+    if (azione === 'elimina') {
+      if (!c) return;
+      attesa('Eliminazione…'); await api('del', 'contanti', {ids: [c.id]}); CT = CT.filter(x => x !== c);
+      attesa(false); render(); avviso('ok', 'Movimento in contanti eliminato', c.descrizione); return;
+    }
+    const imp = Math.round(numIt($('#ctImporto').value) * 100) / 100, data = $('#ctData').value, cat = $('#ctCat').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || !(imp > 0) || !cat) { avviso('err', 'Movimento non salvato', 'Servono data, importo maggiore di zero e categoria.'); return; }
+    const o = {data, importo: $('#ctTipo').value === 'entrata' ? imp : -imp, descrizione: $('#ctDesc').value.trim(), categoria: cat};
+    attesa('Salvataggio…');
+    if (c) { await api('upd', 'contanti', {righe: [Object.assign({id: c.id}, o)]}); Object.assign(c, o); }
+    else { const n = Object.assign({id: 'K' + Date.now().toString(36), rif: '', creato: oggiISO()}, o); await api('add', 'contanti', {righe: [n]}); CT.push(n); }
+    attesa(false); render(); avviso('ok', 'Movimento in contanti salvato', `${o.data} · ${f2(o.importo)} · ${o.categoria}`);
+  } catch (e) { attesa(false); await carica(); avviso('err', 'Salvataggio non riuscito', e.message); }
 }
 function esportaCSV() {
   const l = filtrati().slice().sort((a, b) => a.data.localeCompare(b.data));
-  const nomeConto = id => id === 'SC' ? 'Foglio Scacchi' : (CONTI.find(c => c.id === id) || {}).nome || id;
+  const nomeConto = id => id === 'SC' ? 'Foglio Scacchi' : id === 'CT' ? 'Contanti (a mano)' : (CONTI.find(c => c.id === id) || {}).nome || id;
   const q = s => '"' + String(s).replace(/"/g, '""') + '"';
   const righe = [['data', 'conto', 'importo', 'categoria', 'tipo', 'negozio', 'descrizione', 'provvisorio', 'paese', 'id'].join(';')];
-  if (scOn()) MOV.filter(m => m.scacchi).forEach(m => righe.push([m.data, q(nomeConto(m.conto)), String(m.importo).replace('.', ','), q('Scacchi (già nel foglio Scacchi)'), 'escluso', q(m.negozio), q(m.descrizione), m.provvisorio === '1' ? 'si' : 'no', m.paese, m.id].join(';')));
+  if (scOn() || prOn()) MOV.filter(m => m.scacchi).forEach(m => righe.push([m.data, q(nomeConto(m.conto)), String(m.importo).replace('.', ','), q('Scacchi (già nel foglio Scacchi)'), 'escluso', q(m.negozio), q(m.descrizione), m.provvisorio === '1' ? 'si' : 'no', m.paese, m.id].join(';')));
   l.forEach(m => righe.push([m.data, q(nomeConto(m.conto)), String(m.importo).replace('.', ','), q(m.categoria || 'da classificare'), tipoCat(m.categoria), q(m.negozio), q(m.descrizione), m.provvisorio === '1' ? 'si' : 'no', m.paese, m.id].join(';')));
   const blob = new Blob(['﻿' + righe.join('\r\n')], {type: 'text/csv;charset=utf-8'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'budget_movimenti_' + oggiISO() + '.csv'; a.click();
@@ -972,19 +1039,43 @@ function renderStorico() {
 
 // ====== Scacchi: il foglio Scacchi è la fonte della categoria ======
 function aggiornaEff() {
-  if (!scOn()) { EFF = MOV; NONSC = []; return; }
-  const ids = new Set(SC.map(r => r.id));
-  EFF = MOV.filter(m => !(m.scacchi && ids.has(m.scacchi)) && m.categoria !== CAT_SC).concat(SC.map(r => ({
-    id: 'S:' + r.id, data: r.data, conto: 'SC', importo: -r.importo, negozio: r.descrizione,
-    descrizione: 'Foglio Scacchi · ' + r.categoria + (r.torneo ? ' · ' + r.torneo : ''), categoria: CAT_SC,
-    manuale: '', provvisorio: '', paese: '', importato: '', scacchi: '', fonte: 'scacchi'})));
-  NONSC = MOV.filter(m => !(m.scacchi && ids.has(m.scacchi)) && m.categoria === CAT_SC);
+  const idsS = new Set(SC.map(r => r.id)), idsP = new Set(PR.map(r => chiavePr(r.id)));
+  const coll = m => m.scacchi && (idsS.has(m.scacchi) || idsP.has(m.scacchi));
+  const virt = (o) => Object.assign({manuale: '', provvisorio: '', paese: '', importato: '', scacchi: ''}, o);
+  EFF = MOV.filter(m => !coll(m) && !(scOn() && m.categoria === CAT_SC) && !(prOn() && m.categoria === CAT_PR));
+  if (scOn()) EFF = EFF.concat(SC.map(r => virt({id: 'S:' + r.id, data: r.data, conto: 'SC', importo: -r.importo, negozio: r.descrizione,
+    descrizione: 'Foglio Scacchi · ' + r.categoria + (r.torneo ? ' · ' + r.torneo : '') + (contantiDi(r.id) ? ' · pagato in contanti' : ''), categoria: CAT_SC, fonte: 'scacchi'})));
+  if (prOn()) EFF = EFF.concat(PR.map(r => virt({id: chiavePr(r.id), data: r.data, conto: 'SC', importo: r.importo, negozio: 'Premio ' + r.descrizione + (r.dettaglio ? ' (' + r.dettaglio + ')' : ''),
+    descrizione: 'Foglio Scacchi, guadagni · ' + r.tipo + (collegatiA(chiavePr(r.id)).length ? '' : ' · senza bonifico: contanti'), categoria: CAT_PR, fonte: 'premi'})));
+  EFF = EFF.concat(CT.filter(c => !c.rif).map(c => virt({id: 'T:' + c.id, data: c.data, conto: 'CT', importo: c.importo, negozio: c.descrizione || 'Movimento in contanti',
+    descrizione: 'Inserito a mano · contanti', categoria: c.categoria, fonte: 'contanti', ctId: c.id})));
+  EFF = EFF.concat(rettificheContanti().map(virt));
+  NONSC = scOn() ? MOV.filter(m => !coll(m) && m.categoria === CAT_SC) : [];
+  NONPR = prOn() ? MOV.filter(m => !coll(m) && m.categoria === CAT_PR) : [];
+}
+// riga "contanti" che segna una riga del foglio Scacchi come pagata in contanti
+function contantiDi(scId) { return CT.find(c => c.rif === 'S:' + scId); }
+// Spese annotate in contanti (a mano o righe Scacchi pagate in contanti): l'importo viene tolto dalla categoria Contanti,
+// ma solo fino a quanto prelevato in banca fino a quel giorno; il resto conta come spesa pagata con altri contanti.
+function rettificheContanti() {
+  const ev = [];
+  MOV.filter(m => m.categoria === CAT_CONT && m.importo < 0).forEach(m => ev.push({data: m.data, ord: 0, prel: -m.importo}));
+  CT.filter(c => !c.rif && c.importo < 0 && c.categoria !== CAT_CONT).forEach(c => ev.push({data: c.data, ord: 1, spesa: -c.importo, id: c.id, desc: c.descrizione}));
+  if (scOn()) CT.filter(c => c.rif && c.rif.startsWith('S:')).forEach(c => { const r = SC.find(x => 'S:' + x.id === c.rif); if (r && !collegatiA(r.id).length) ev.push({data: r.data, ord: 1, spesa: r.importo, id: c.id, desc: r.descrizione}); });
+  ev.sort((a, b) => a.data.localeCompare(b.data) || a.ord - b.ord);
+  let prelevato = 0, rettificato = 0; const out = [];
+  ev.forEach(e => {
+    if (e.prel) { prelevato += e.prel; return; }
+    const r = Math.round(Math.min(e.spesa, Math.max(0, prelevato - rettificato)) * 100) / 100;
+    if (r > 0) { rettificato += r; out.push({id: 'K:' + e.id, data: e.data, conto: 'CT', importo: r, negozio: 'Rettifica contanti: ' + (e.desc || 'spesa annotata'), descrizione: 'Spesa in contanti annotata altrove: tolta dai prelievi', categoria: CAT_CONT, fonte: 'rettifica'}); }
+  });
+  return out;
 }
 function collegatiA(id) { return MOV.filter(m => m.scacchi === id); }
 async function collegaScacchiAuto() {
   const ids = new Set(SC.map(r => r.id));
   const upd = [];
-  MOV.forEach(m => { if (m.scacchi && !ids.has(m.scacchi)) { m.scacchi = ''; upd.push({id: m.id, scacchi: ''}); } });
+  MOV.forEach(m => { if (m.scacchi && !m.scacchi.startsWith('G:') && !ids.has(m.scacchi)) { m.scacchi = ''; upd.push({id: m.id, scacchi: ''}); } });
   const usati = new Set(MOV.filter(m => m.scacchi).map(m => m.id));
   const giaColl = new Set(MOV.filter(m => m.scacchi).map(m => m.scacchi));
   for (const scId in COLL_INI) {
@@ -995,11 +1086,28 @@ async function collegaScacchiAuto() {
     giaColl.add(scId);
   }
   SC.filter(r => !giaColl.has(r.id)).sort((a, b) => b.importo - a.importo).forEach(r => {
-    const c = MOV.filter(m => !usati.has(m.id) && m.importo < 0 && Math.abs(-m.importo - r.importo) < 0.005 && giorni(m.data, r.data) <= 10)
+    const c = MOV.filter(m => !usati.has(m.id) && Math.sign(m.importo) === -Math.sign(r.importo) && Math.abs(-m.importo - r.importo) < 0.005 && giorni(m.data, r.data) <= 10)
       .sort((a, b) => (a.categoria !== CAT_SC) - (b.categoria !== CAT_SC) || giorni(a.data, r.data) - giorni(b.data, r.data));
     if (c.length) { c[0].scacchi = r.id; usati.add(c[0].id); giaColl.add(r.id); upd.push({id: c[0].id, scacchi: r.id}); }
   });
   if (upd.length) { try { await aChunk('upd', 'movimenti', upd); } catch (e) { avviso('err', 'Collegamento al foglio Scacchi non salvato', e.message); } }
+}
+// Premi: bonifico con lo stesso importo, oppure con l'80% (ritenuta del 20%), dai 3 giorni prima ai 30 dopo la data del premio.
+async function collegaPremiAuto() {
+  const ids = new Set(PR.map(r => chiavePr(r.id)));
+  const upd = [];
+  MOV.forEach(m => { if (m.scacchi && m.scacchi.startsWith('G:') && !ids.has(m.scacchi)) { m.scacchi = ''; upd.push({id: m.id, scacchi: ''}); } });
+  const usati = new Set(MOV.filter(m => m.scacchi).map(m => m.id));
+  const giaColl = new Set(MOV.filter(m => m.scacchi).map(m => m.scacchi));
+  const finestra = (m, r) => { const d = (Date.parse(m.data) - Date.parse(r.data)) / 86400000; return d >= -3 && d <= 30; };
+  [1, 0.8].forEach(f => {
+    PR.filter(r => !giaColl.has(chiavePr(r.id))).sort((a, b) => b.importo - a.importo).forEach(r => {
+      const c = MOV.filter(m => !usati.has(m.id) && m.importo > 0 && Math.abs(m.importo - r.importo * f) < 0.005 && finestra(m, r))
+        .sort((a, b) => (a.categoria !== CAT_PR) - (b.categoria !== CAT_PR) || Math.abs(giorni(a.data, r.data)) - Math.abs(giorni(b.data, r.data)));
+      if (c.length && (c[0].categoria === CAT_PR || (f === 1 && !c[0].categoria))) { c[0].scacchi = chiavePr(r.id); usati.add(c[0].id); giaColl.add(chiavePr(r.id)); upd.push({id: c[0].id, scacchi: chiavePr(r.id)}); }
+    });
+  });
+  if (upd.length) { try { await aChunk('upd', 'movimenti', upd); } catch (e) { avviso('err', 'Collegamento ai premi non salvato', e.message); } }
 }
 function renderScacchi() {
   const nonOk = scStato && scStato !== 'ok';
@@ -1008,17 +1116,18 @@ function renderScacchi() {
     $('#scRiep').innerHTML = `<div class="msg att"><b>Foglio Scacchi non ancora collegato</b>${scStato === 'da_autorizzare'
       ? 'Apri il Foglio Google "Budget familiare", scheda <b style="display:inline">scacchi</b>, clicca sulla cella A1 e premi "Consenti accesso". Poi ricarica questa pagina.'
       : 'Il collegamento si crea alla prima lettura: ricarica la pagina tra qualche secondo.'} Finché non è collegato, la categoria Scacchi usa i movimenti bancari.</div>`;
-    $('#scTab').innerHTML = ''; $('#scNonFoglio').innerHTML = ''; return;
+    $('#scTab').innerHTML = ''; $('#scNonFoglio').innerHTML = ''; renderPremi(); return;
   }
   const anno = meseCorr().slice(0, 4);
   const tot = SC.reduce((s, r) => s + r.importo, 0), totA = SC.filter(r => r.data.startsWith(anno)).reduce((s, r) => s + r.importo, 0);
-  const coll = SC.filter(r => collegatiA(r.id).length), senza = SC.filter(r => !collegatiA(r.id).length);
+  const coll = SC.filter(r => collegatiA(r.id).length), senza = SC.filter(r => !collegatiA(r.id).length && !contantiDi(r.id)), inCont = SC.filter(r => !collegatiA(r.id).length && contantiDi(r.id));
   const diff = coll.filter(r => Math.abs(-collegatiA(r.id).reduce((s, m) => s + m.importo, 0) - r.importo) >= 0.01);
   $('#nSc').innerHTML = NONSC.length ? `<span class="badge">${NONSC.length}</span>` : '';
   $('#scRiep').innerHTML = `<div class="tiles" style="margin:0">
     <div class="tile"><div class="et">Foglio Scacchi, ${anno}</div><div class="val">${f2(totA)}</div><div class="piccolo">${SC.length} righe in tutto, ${f2(tot)}</div></div>
     <div class="tile"><div class="et">Collegate a movimenti bancari</div><div class="val">${coll.length}</div><div class="piccolo">${diff.length ? '⚠ ' + diff.length + ' con importo diverso' : '✓ importi uguali alla banca'}</div></div>
-    <div class="tile"><div class="et">Senza movimento bancario</div><div class="val">${senza.length}</div><div class="piccolo">${f2(senza.reduce((s, r) => s + r.importo, 0))}: contanti, altro conto o non ancora negli estratti</div></div></div>`;
+    <div class="tile"><div class="et">Pagate in contanti</div><div class="val">${inCont.length}</div><div class="piccolo">${f2(inCont.reduce((s, r) => s + r.importo, 0))}: tolte dalla categoria Contanti</div></div>
+    <div class="tile"><div class="et">Senza movimento bancario</div><div class="val">${senza.length}</div><div class="piccolo">${f2(senza.reduce((s, r) => s + r.importo, 0))}: non ancora negli estratti o altro conto. Se pagate in contanti premi Collega e segnalo.</div></div></div>`;
   $('#scNonFoglio').innerHTML = NONSC.length ? `<div class="carta"><div class="msg att" style="margin:0 0 8px"><b>⚠ ${NONSC.length} movimenti bancari di scacchi non sono nel foglio Scacchi (${f2(NONSC.reduce((s, m) => s + m.importo, 0))})</b>Non sono contati, perché la categoria Scacchi viene solo dal foglio. Se sono spese di scacchi aggiungile nella pagina Scacchi; altrimenti cambia la loro categoria.</div><table>` +
     NONSC.map(m => `<tr><td style="white-space:nowrap">${esc(m.data)}</td><td>${esc(m.negozio)}<div class="desc">${esc(m.descrizione)}</div></td><td class="n">${f2(m.importo)}</td><td><button class="b2 movCat" data-id="${esc(m.id)}">${esc(m.categoria)}</button></td></tr>`).join('') + '</table></div>' : '';
   document.querySelectorAll('#scNonFoglio .movCat').forEach(b => b.onclick = () => apriClassifica([MOV.find(m => m.id === b.dataset.id)]));
@@ -1027,35 +1136,82 @@ function renderScacchi() {
   $('#scTab').innerHTML = `<tr><th>Data</th><th>Riga del foglio Scacchi</th><th class="n">Foglio</th><th class="n">Banca</th><th>Pagamenti collegati</th><th></th></tr>` + righe.map(r => {
     const ms = collegatiA(r.id), b = -ms.reduce((s, m) => s + m.importo, 0), d = ms.length && Math.abs(b - r.importo) >= 0.01;
     return `<tr><td style="white-space:nowrap">${esc(r.data)}</td><td>${esc(r.descrizione)}<div class="desc">${esc(r.categoria)}${r.torneo ? ' · ' + esc(r.torneo) : ''}</div></td>
-      <td class="n">${f2(r.importo)}</td><td class="n">${ms.length ? f2(b) + (d ? ' ⚠' : ' ✓') : '—'}</td>
-      <td class="desc">${ms.length ? ms.map(m => esc(m.data.slice(5) + ' ' + m.negozio.slice(0, 28))).join('<br>') : 'nessuno'}</td>
-      <td><button class="b2 scBtn" data-id="${esc(r.id)}">${ms.length ? 'Modifica' : 'Collega'}</button></td></tr>`;
+      <td class="n">${f2(r.importo)}</td><td class="n">${ms.length ? f2(b) + (d ? ' ⚠' : ' ✓') : contantiDi(r.id) ? 'contanti' : '—'}</td>
+      <td class="desc">${ms.length ? ms.map(m => esc(m.data.slice(5) + ' ' + m.negozio.slice(0, 28))).join('<br>') : contantiDi(r.id) ? 'pagato in contanti' : 'nessuno'}</td>
+      <td><button class="b2 scBtn" data-id="${esc(r.id)}">${ms.length || contantiDi(r.id) ? 'Modifica' : 'Collega'}</button></td></tr>`;
   }).join('');
-  document.querySelectorAll('.scBtn').forEach(b => { b.disabled = scrittureBloccate; b.onclick = () => apriCollegaSc(b.dataset.id); });
+  document.querySelectorAll('.scBtn').forEach(b => { b.disabled = scrittureBloccate; b.onclick = () => apriCollegaSc(b.dataset.id, 'S'); });
+  renderPremi();
 }
-let dlgScRiga = null;
-function apriCollegaSc(id) {
-  const r = SC.find(x => x.id === id); if (!r) return;
-  dlgScRiga = r;
+function renderPremi() {
+  if (!prOn()) {
+    $('#prRiep').innerHTML = `<div class="msg att"><b>Scheda guadagni non ancora collegata</b>${prStato === 'da_autorizzare'
+      ? 'Apri il Foglio Google "Budget familiare", scheda <b style="display:inline">scacchi_premi</b>, clicca sulla cella A1 e premi "Consenti accesso" (se lo chiede). Poi ricarica questa pagina.'
+      : 'Il collegamento si crea alla prima lettura: ricarica la pagina tra qualche secondo.'} Finché non è collegata, i premi sono solo i bonifici in banca.</div>`;
+    $('#prTab').innerHTML = ''; $('#prNonFoglio').innerHTML = ''; return;
+  }
+  const anno = meseCorr().slice(0, 4);
+  const prA = PR.filter(r => r.data.startsWith(anno));
+  const conB = prA.filter(r => collegatiA(chiavePr(r.id)).length), senzaB = prA.filter(r => !collegatiA(chiavePr(r.id)).length);
+  const somma = l => l.reduce((s, r) => s + r.importo, 0);
+  $('#prRiep').innerHTML = `<div class="tiles" style="margin:0">
+    <div class="tile"><div class="et">Premi ${anno} (foglio)</div><div class="val">${f2(somma(prA))}</div><div class="piccolo">${prA.length} righe</div></div>
+    <div class="tile"><div class="et">Con bonifico</div><div class="val">${f2(somma(conB))}</div><div class="piccolo">${conB.length} premi collegati</div></div>
+    <div class="tile"><div class="et">Senza bonifico (contanti)</div><div class="val">${f2(somma(senzaB))}</div><div class="piccolo">${senzaB.length} premi</div></div></div>`;
+  $('#nSc').innerHTML = (NONSC.length + NONPR.length) ? `<span class="badge">${NONSC.length + NONPR.length}</span>` : '';
+  $('#prNonFoglio').innerHTML = NONPR.length ? `<div class="carta"><div class="msg att" style="margin:0 0 8px"><b>⚠ ${NONPR.length} bonifici "Premi scacchi" non sono nella scheda guadagni (${f2(NONPR.reduce((s, m) => s + m.importo, 0))})</b>Non sono contati, perché i premi vengono solo dal foglio Scacchi. Aggiungili nella scheda guadagni; se non sono premi cambia la categoria.</div><table>` +
+    NONPR.map(m => `<tr><td style="white-space:nowrap">${esc(m.data)}</td><td>${esc(m.negozio)}<div class="desc">${esc(m.descrizione)}</div></td><td class="n">${f2(m.importo)}</td><td><button class="b2 movCat" data-id="${esc(m.id)}">${esc(m.categoria)}</button></td></tr>`).join('') + '</table></div>' : '';
+  document.querySelectorAll('#prNonFoglio .movCat').forEach(b => b.onclick = () => apriClassifica([MOV.find(m => m.id === b.dataset.id)]));
+  $('#prTab').innerHTML = `<tr><th>Data</th><th>Premio</th><th class="n">Foglio</th><th class="n">Banca</th><th>Bonifico</th><th></th></tr>` + PR.slice().sort((a, b) => b.data.localeCompare(a.data)).filter(r => r.data >= String(+anno - 1)).map(r => {
+    const ms = collegatiA(chiavePr(r.id)), b = ms.reduce((s, m) => s + m.importo, 0);
+    return `<tr><td style="white-space:nowrap">${esc(r.data)}</td><td>${esc(r.descrizione)}<div class="desc">${esc(r.tipo)}${r.dettaglio ? ' · ' + esc(r.dettaglio) : ''}</div></td>
+      <td class="n">${f2(r.importo)}</td><td class="n">${ms.length ? f2(b) + (Math.abs(b - r.importo) >= 0.01 ? ' (netto)' : ' ✓') : 'contanti'}</td>
+      <td class="desc">${ms.length ? ms.map(m => esc(m.data.slice(5) + ' ' + m.negozio.slice(0, 28))).join('<br>') : '—'}</td>
+      <td><button class="b2 prBtn" data-id="${esc(r.id)}">${ms.length ? 'Modifica' : 'Collega'}</button></td></tr>`;
+  }).join('');
+  document.querySelectorAll('.prBtn').forEach(b => { b.disabled = scrittureBloccate; b.onclick = () => apriCollegaSc(b.dataset.id, 'P'); });
+}
+let dlgScRiga = null, dlgScTipo = 'S';
+function apriCollegaSc(id, tipo) {
+  tipo = tipo || 'S';
+  const r = (tipo === 'P' ? PR : SC).find(x => x.id === id); if (!r) return;
+  dlgScRiga = r; dlgScTipo = tipo;
+  const key = tipo === 'P' ? chiavePr(id) : id, segno = tipo === 'P' ? 1 : -1;
   $('#dlgScDesc').textContent = `${r.data} · ${r.descrizione} · ${f2(r.importo)}`;
-  const da = addGiorni(r.data, -20), a = addGiorni(r.data, 7);
-  const cand = MOV.filter(m => m.importo < 0 && ((m.data >= da && m.data <= a && (!m.scacchi || m.scacchi === id)) || m.scacchi === id))
-    .sort((x, y) => (y.scacchi === id) - (x.scacchi === id) || x.data.localeCompare(y.data));
-  $('#dlgScLista').innerHTML = cand.length ? cand.map(m => `<label style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--linea)"><input type="checkbox" value="${esc(m.id)}" data-imp="${-m.importo}" ${m.scacchi === id ? 'checked' : ''}>
-    <span style="flex:1">${esc(m.data)} · ${esc(m.negozio)} <span class="desc">${esc(m.categoria || 'da classificare')}${m.paese ? ' · ' + esc(m.paese) : ''}</span></span><span class="n">${f2(-m.importo)}</span></label>`).join('') : '<div class="piccolo">Nessun pagamento libero in quel periodo.</div>';
-  const somma = () => { const s = [...document.querySelectorAll('#dlgScLista input:checked')].reduce((t, i) => t + Number(i.dataset.imp), 0); const d = Math.round((s - r.importo) * 100) / 100; $('#dlgScSomma').textContent = `Selezionati ${f2(s)} su ${f2(r.importo)}${d ? ' · differenza ' + f2(d) : ' ✓'}`; };
-  document.querySelectorAll('#dlgScLista input').forEach(i => i.onchange = somma); somma();
+  $('#dlgScAiuto').textContent = tipo === 'P' ? 'Spunta il bonifico del premio (dai 3 giorni prima ai 30 dopo). Se non c\'è nessun bonifico il premio conta come incassato in contanti.'
+    : 'Spunta i pagamenti che compongono questa riga del foglio Scacchi (dai 20 giorni prima ai 7 giorni dopo), oppure segnala che è stata pagata in contanti.';
+  $('#dlgScContL').style.display = tipo === 'P' ? 'none' : '';
+  $('#dlgScCont').checked = tipo === 'S' && !!contantiDi(id);
+  const da = addGiorni(r.data, tipo === 'P' ? -3 : -20), a = addGiorni(r.data, tipo === 'P' ? 30 : 7);
+  const cand = MOV.filter(m => Math.sign(m.importo) === segno * Math.sign(r.importo) && ((m.data >= da && m.data <= a && (!m.scacchi || m.scacchi === key)) || m.scacchi === key))
+    .sort((x, y) => (y.scacchi === key) - (x.scacchi === key) || x.data.localeCompare(y.data));
+  $('#dlgScLista').innerHTML = cand.length ? cand.map(m => `<label style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--linea)"><input type="checkbox" value="${esc(m.id)}" data-imp="${segno * m.importo}" ${m.scacchi === key ? 'checked' : ''}>
+    <span style="flex:1">${esc(m.data)} · ${esc(m.negozio)} <span class="desc">${esc(m.categoria || 'da classificare')}${m.paese ? ' · ' + esc(m.paese) : ''}</span></span><span class="n">${f2(segno * m.importo)}</span></label>`).join('') : '<div class="piccolo">Nessun movimento libero in quel periodo.</div>';
+  const somma = () => {
+    if ($('#dlgScCont').checked) { $('#dlgScSomma').textContent = 'Pagato in contanti: ' + f2(r.importo) + ' tolti dalla categoria Contanti.'; return; }
+    const s = [...document.querySelectorAll('#dlgScLista input:checked')].reduce((t, i) => t + Number(i.dataset.imp), 0); const d = Math.round((s - r.importo) * 100) / 100;
+    $('#dlgScSomma').textContent = `Selezionati ${f2(s)} su ${f2(r.importo)}${d ? ' · differenza ' + f2(d) : ' ✓'}`;
+  };
+  document.querySelectorAll('#dlgScLista input').forEach(i => i.onchange = () => { if (i.checked) $('#dlgScCont').checked = false; somma(); });
+  $('#dlgScCont').onchange = () => { if ($('#dlgScCont').checked) document.querySelectorAll('#dlgScLista input').forEach(i => i.checked = false); somma(); };
+  somma();
   $('#dlgSc').showModal();
 }
 async function salvaCollegaSc() {
   const r = dlgScRiga; if (!r) return;
+  const key = dlgScTipo === 'P' ? chiavePr(r.id) : r.id;
   const sel = new Set([...document.querySelectorAll('#dlgScLista input:checked')].map(i => i.value));
   const upd = [];
-  MOV.forEach(m => { if (m.scacchi === r.id && !sel.has(m.id)) { m.scacchi = ''; upd.push({id: m.id, scacchi: ''}); } else if (sel.has(m.id) && m.scacchi !== r.id) { m.scacchi = r.id; upd.push({id: m.id, scacchi: r.id}); } });
-  if (!upd.length) return;
+  MOV.forEach(m => { if (m.scacchi === key && !sel.has(m.id)) { m.scacchi = ''; upd.push({id: m.id, scacchi: ''}); } else if (sel.has(m.id) && m.scacchi !== key) { m.scacchi = key; upd.push({id: m.id, scacchi: key}); } });
+  const contVuole = dlgScTipo === 'S' && $('#dlgScCont').checked, contC = dlgScTipo === 'S' ? contantiDi(r.id) : null;
+  if (!upd.length && contVuole === !!contC) return;
   attesa('Salvataggio…');
-  try { await aChunk('upd', 'movimenti', upd); attesa(false); render(); avviso('ok', 'Collegamento salvato', `${upd.length} movimenti aggiornati.`); }
-  catch (e) { attesa(false); await carica(); avviso('err', 'Salvataggio non riuscito', e.message); }
+  try {
+    if (upd.length) await aChunk('upd', 'movimenti', upd);
+    if (contVuole && !contC) { const n = {id: 'K' + Date.now().toString(36), data: r.data, importo: -r.importo, descrizione: r.descrizione, categoria: CAT_SC, rif: 'S:' + r.id, creato: oggiISO()}; await api('add', 'contanti', {righe: [n]}); CT.push(n); }
+    if (!contVuole && contC) { await api('del', 'contanti', {ids: [contC.id]}); CT = CT.filter(c => c !== contC); }
+    attesa(false); render(); avviso('ok', 'Salvato', 'Collegamento aggiornato.');
+  } catch (e) { attesa(false); await carica(); avviso('err', 'Salvataggio non riuscito', e.message); }
 }
 
 // ====== Eventi ======
@@ -1082,6 +1238,8 @@ $('#aggCat').onclick = () => {
 };
 $('#ricVar').onchange = renderRicorrenti;
 $('#scFiltro').onchange = renderScacchi;
+$('#ctNuovo').onclick = () => apriCt(null);
+$('#dlgCt').addEventListener('close', () => { const v = $('#dlgCt').returnValue; if (v === 'ok' || v === 'elimina') salvaCt(v); });
 $('#dlgSc').addEventListener('close', () => { if ($('#dlgSc').returnValue === 'ok') salvaCollegaSc(); });
 $('#rFiltro').oninput = renderRegole;
 $('#rNuova').onclick = () => { REG.unshift({id: 'R' + Date.now().toString(36), testo: '', categoria: (CAT[0] || {}).categoria || '', segno: '', creata: oggiISO()}); $('#rFiltro').value = ''; renderRegole(); };
